@@ -1,349 +1,335 @@
+> 🇧🇷 [Versão em português](README.pt-BR.md)
+
 # Sentinela
 
 [![CI](https://github.com/gualmeidap/sentinela/actions/workflows/ci.yml/badge.svg)](https://github.com/gualmeidap/sentinela/actions/workflows/ci.yml)
 ![Java](https://img.shields.io/badge/Java-21-b07219)
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1.1-6DB33F)
 ![AWS](https://img.shields.io/badge/AWS-Always%20Free-FF9900)
-![Status](https://img.shields.io/badge/status-em%20desenvolvimento-blue)
+![Status](https://img.shields.io/badge/status-in%20development-blue)
 
-Portal que mostra, numa tela só, o estado dos sistemas que mantenho em produção
-— e o que esses sistemas fizeram.
+A portal that shows, on a single screen, the state of the systems I keep in production
+— and what those systems did.
 
-Projeto pessoal com dois propósitos: ter o painel de fato, e servir de portfólio
-para vagas de back-end Java.
+A personal project with two purposes: to have the dashboard for real, and to serve as a
+portfolio for Java back-end roles.
 
-**[Ver o painel no ar](https://ajswegtqzqq75cxnsidkrk4jxy0qqzjt.lambda-url.us-east-1.on.aws/)**
-— instância de demonstração, monitorando serviços públicos reais (GitHub,
-Wikipedia). Roda inteira na AWS, dentro do Always Free.
+**[See the live dashboard](https://ajswegtqzqq75cxnsidkrk4jxy0qqzjt.lambda-url.us-east-1.on.aws/)**
+— a demo instance monitoring real public services (GitHub, Wikipedia). It runs entirely
+on AWS, inside the Always Free tier.
 
-## O problema
+## The problem
 
-Monitoramento comum responde uma pergunta: *o sistema está de pé?* O Sentinela
-responde duas.
+Ordinary monitoring answers one question: *is the system up?* Sentinela answers two.
 
-1. **Disponibilidade** — cada sistema está respondendo, e em quanto tempo.
-2. **Eventos de negócio** — o que cada sistema fez. Quantas redefinições de
-   senha deram certo hoje, quantas falharam, e por quê.
+1. **Availability** — is each system responding, and how fast.
+2. **Business events** — what each system did. How many password resets succeeded
+   today, how many failed, and why.
 
-A segunda é o diferencial. UptimeRobot, Grafana Loki e CloudWatch resolvem a
-primeira muito bem, mas nenhum deles sabe o que é uma "redefinição de senha" ou
-uma "nota processada" — esse significado só existe dentro dos sistemas
-monitorados.
+The second one is the differentiator. UptimeRobot, Grafana Loki and CloudWatch solve
+the first very well, but none of them knows what a "password reset" or a "processed
+invoice" is — that meaning only exists inside the monitored systems.
 
-Saber que o sistema devolveu `200` em 180 ms não conta que as redefinições de
-senha estão falhando há duas horas porque uma dependência saiu do ar. O painel
-verde e o usuário travado convivem sem se contradizer, e é justamente esse vão
-que o Sentinela cobre.
+Knowing the system returned `200` in 180 ms doesn't tell you that password resets have
+been failing for two hours because a dependency went down. The green dashboard and the
+locked-out user coexist without contradicting each other, and that gap is exactly what
+Sentinela covers.
 
-## Dado pessoal não atravessa
+## Personal data does not cross
 
-Restrição inegociável: **nenhum dado pessoal entra no Sentinela.** Sem nome,
-matrícula, CPF, e-mail ou identificador de usuário.
+A non-negotiable constraint: **no personal data enters Sentinela.** No name, student ID,
+national ID, email or user identifier.
 
-Não se trata de mascarar na exibição — o dado nunca sai do sistema de origem.
-Quem precisa saber *quem* fez consulta o log de auditoria do sistema de origem,
-que já existe e é o lugar certo para isso.
+This is not about masking on display — the data never leaves the source system. Whoever
+needs to know *who* did something checks the source system's audit log, which already
+exists and is the right place for it.
 
-O Sentinela responde **o quê, onde, quando e com que resultado**. Nunca "com quem".
+Sentinela answers **what, where, when and with what result**. Never "with whom".
 
-## Arquitetura
+## Architecture
 
 ```mermaid
 flowchart LR
-    S["Sistemas monitorados"]
-    C["coletor<br/>Java puro · Lambda + EventBridge"]
+    S["Monitored systems"]
+    C["collector<br/>plain Java · Lambda + EventBridge"]
     A["api<br/>Spring Boot · Lambda"]
-    DB[("DynamoDB<br/>TTL de 30 dias")]
+    DB[("DynamoDB<br/>30-day TTL")]
     W["web<br/>HTML/JS · Lambda"]
 
-    C -->|"verifica a cada 5 min"| S
-    C -->|"grava disponibilidade"| DB
+    C -->|"checks every 5 min"| S
+    C -->|"writes availability"| DB
     S -->|"POST /eventos"| A
-    A -->|"grava evento / lê histórico"| DB
+    A -->|"writes event / reads history"| DB
     W -->|"GET (REST)"| A
 ```
 
-| Peça | O que faz | Tecnologia | Estado |
+| Piece | What it does | Technology | State |
 |---|---|---|---|
-| `coletor/` | A cada 5 min chama cada sistema e grava se respondeu e em quanto tempo | Java puro, Lambda + EventBridge | **no ar na AWS** |
-| `api/` | Recebe eventos publicados pelos sistemas, lê histórico e expõe REST | Spring Boot em Lambda (Function URL) | **no ar na AWS** |
-| `web/` | Página com o painel | HTML/JS estático, Lambda (Function URL) | **no ar na AWS** |
-| — | Persistência | DynamoDB | **no ar na AWS** |
+| `coletor/` | Every 5 min, calls each system and records whether it responded and how fast | Plain Java, Lambda + EventBridge | **live on AWS** |
+| `api/` | Receives events published by the systems, reads history and exposes REST | Spring Boot on Lambda (Function URL) | **live on AWS** |
+| `web/` | The dashboard page | Static HTML/JS, Lambda (Function URL) | **live on AWS** |
+| — | Persistence | DynamoDB | **live on AWS** |
 
-**As peças não se chamam entre si.** O banco é o único ponto de encontro: o
-coletor escreve, a API lê. Uma peça fora do ar não derruba a outra, e cada uma
-sobe, cai e escala sozinha — o que também torna possível rodar só a API na
-máquina local, sem coletor nenhum, que é como o projeto começou.
+**The pieces never call each other.** The database is the only meeting point: the
+collector writes, the API reads. One piece being down doesn't take the other down, and
+each one starts, stops and scales on its own — which also makes it possible to run only
+the API on a local machine, with no collector at all, which is how the project started.
 
-### Estrutura do repositório
+### Repository layout
 
 ```
 sentinela/
-├── api/                      Spring Boot — única peça com código hoje
-│   ├── mvnw, mvnw.cmd        Maven Wrapper: build sem instalar Maven
+├── api/                      Spring Boot — the only piece with code today
+│   ├── mvnw, mvnw.cmd        Maven Wrapper: build without installing Maven
 │   ├── pom.xml
 │   └── src/
 │       ├── main/java/com/sentinela/api/
-│       │   ├── sistema/          catálogo dos alvos (lista fixa, passo 1)
-│       │   ├── disponibilidade/  regra de cálculo, persistência e endpoints
-│       │   ├── erro/             tradução de exceção em resposta HTTP
-│       │   ├── dev/              semeador de dados sintéticos (perfil local)
+│       │   ├── sistema/          catalog of targets (fixed list, step 1)
+│       │   ├── disponibilidade/  calculation rule, persistence and endpoints
+│       │   ├── erro/             translating exceptions into HTTP responses
+│       │   ├── dev/              synthetic data seeder (local profile)
 │       │   └── ping/
 │       └── test/java/com/sentinela/api/
-├── coletor/                  Java puro, sem Spring
+├── coletor/                  plain Java, no Spring
 │   ├── mvnw, mvnw.cmd
 │   ├── pom.xml
 │   ├── alvos.exemplo.properties
 │   └── src/main/java/com/sentinela/coletor/
-│       └── lambda/           ponto de entrada quando roda como Lambda
-├── pagina/                   Lambda que serve web/, sem Spring nem adaptador
+│       └── lambda/           entry point when running as a Lambda
+├── pagina/                   Lambda that serves web/, no Spring and no adapter
 │   ├── mvnw, mvnw.cmd
 │   ├── pom.xml
 │   └── src/main/java/com/sentinela/pagina/
 │       └── ManipuladorDaPagina.java
-├── docker-compose.yml        DynamoDB Local para desenvolver
-├── infra/                    CloudFormation: o que sobe para a AWS
-│   ├── README.md             custo estimado, decisões e como remover tudo
+├── docker-compose.yml        DynamoDB Local for development
+├── infra/                    CloudFormation: what goes up to AWS
+│   ├── README.md             estimated cost, decisions and how to remove everything (Portuguese)
 │   ├── tabelas.yaml
 │   ├── coletor.yaml
-│   ├── api.yaml               Lambda da API atrás de uma Function URL
-│   ├── pagina.yaml             Lambda da página atrás de outra Function URL
-│   ├── empacotar_api.py       gera o run.sh e zipa com o jar, sem mudar o build
-│   ├── preparar_pagina.py     copia web/ para pagina/, trocando o endereco da API
+│   ├── api.yaml               the API Lambda behind a Function URL
+│   ├── pagina.yaml            the page Lambda behind another Function URL
+│   ├── empacotar_api.py       generates run.sh and zips it with the jar, without changing the build
+│   ├── preparar_pagina.py     copies web/ into pagina/, swapping the API address
 │   └── implantar.sh
-└── web/                      painel estático, sem build — fonte de verdade da pagina
+└── web/                      static dashboard, no build — the source of truth for the page
     ├── index.html
     ├── estilo.css
     └── painel.js
 ```
 
-## Decisões
+## Decisions
 
-### Por que DynamoDB e não Postgres
+### Why DynamoDB and not Postgres
 
-O portal só tem valor se ficar ligado indefinidamente, e o RDS não está no
-Always Free da AWS — uma instância gerenciada cobra por hora, ociosa ou não. O
-DynamoDB está, com 25 GB e capacidade suficiente para esta carga.
+The portal only has value if it stays on indefinitely, and RDS is not in the AWS Always
+Free tier — a managed instance bills by the hour, idle or not. DynamoDB is, with 25 GB
+and enough capacity for this load.
 
-O custo dessa escolha seria consulta complexa, mas ela não aparece aqui: tudo
-que o painel pergunta é "os registros do sistema X neste intervalo de tempo",
-que é exatamente o acesso por chave de partição mais faixa de ordenação para o
-qual o DynamoDB foi feito. Sem junção, sem relatório ad-hoc, sem agregação de
-longo prazo na v1. Escolher relacional seria pagar em custo fixo por
-flexibilidade que o escopo não usa.
+The cost of that choice would be complex queries, but they don't show up here:
+everything the dashboard asks is "the records of system X in this time interval", which
+is exactly the partition-key plus sort-key access DynamoDB was built for. No joins, no
+ad-hoc reports, no long-term aggregation in v1. Choosing relational would mean paying a
+fixed cost for flexibility the scope doesn't use.
 
-### Por que Java puro no Lambda e Spring Boot na API
+### Why plain Java on Lambda and Spring Boot on the API
 
-São perfis de execução opostos.
+They are opposite execution profiles.
 
-O coletor roda a cada 5 minutos, faz algumas chamadas HTTP e morre. O cold start
-do Spring Boot — vários segundos subindo contexto e varrendo classes — seria
-gasto em toda invocação, para inicializar uma infraestrutura que a função nem
-usa. Java puro sobe em milissegundos.
+The collector runs every 5 minutes, makes a few HTTP calls and dies. Spring Boot's cold
+start — several seconds bringing up the context and scanning classes — would be spent on
+every invocation, to initialize infrastructure the function doesn't even use. Plain Java
+starts in milliseconds.
 
-A API é long-running: sobe uma vez e fica — pelo menos na EC2 do plano
-original. Em troca da inicialização mais cara vêm injeção de dependência,
-serialização, validação e tratamento de erro prontos. Aqui o Spring paga por
-si.
+The API is long-running: it starts once and stays — at least on the EC2 of the original
+plan. In exchange for the more expensive startup you get dependency injection,
+serialization, validation and error handling ready-made. Here Spring pays for itself.
 
-### Por que a API também virou Lambda, e não ficou em EC2
+### Why the API also became a Lambda instead of staying on EC2
 
-O plano original era EC2, e mudou depois de revisar com calma: EC2 só é
-gratuita nos **12 meses da conta**, contados da criação — não do uso. Esta
-conta já existe há mais tempo que isso. Confirmar a data exata exigiria mais
-uma permissão de IAM só para essa checagem, e o objetivo declarado é nunca
-pagar nada — não valeu o risco de apostar errado.
+The original plan was EC2, and it changed after a careful review: EC2 is only free for
+the **account's first 12 months**, counted from creation — not from use. This account has
+existed longer than that. Confirming the exact date would require one more IAM
+permission just for that check, and the stated goal is to never pay anything — it wasn't
+worth the risk of betting wrong.
 
-A solução: a mesma arquitetura Always Free que já vale para o coletor. O
-código Spring Boot **não mudou uma linha**. Quem torna isso possível é o
-[AWS Lambda Web Adapter](https://github.com/awslabs/aws-lambda-web-adapter),
-mantido pela AWS — uma extensão que roda ao lado da aplicação, recebe cada
-invocação da Lambda e encaminha como uma requisição HTTP comum para
-`localhost:8080`, a mesma porta de sempre. A aplicação não sabe que está numa
-Lambda; o único arquivo novo é um `run.sh` de duas linhas que dá `java -jar`
-no jar que já existia.
+The solution: the same Always Free architecture already used for the collector. The
+Spring Boot code **didn't change a single line**. What makes it possible is the
+[AWS Lambda Web Adapter](https://github.com/awslabs/aws-lambda-web-adapter), maintained
+by AWS — an extension that runs next to the application, receives each Lambda invocation
+and forwards it as an ordinary HTTP request to `localhost:8080`, the same port as always.
+The application doesn't know it's on a Lambda; the only new file is a two-line `run.sh`
+that runs `java -jar` on the jar that already existed.
 
-O preço dessa escolha, para ser honesto: diferente de uma EC2 sempre ligada,
-a Lambda "esfria" depois de um tempo ociosa. Medido de verdade na AWS, o
-Spring Boot leva **8,2 segundos** para subir; como isso passa dos ~9,8s de
-inicialização com CPU extra que a Lambda oferece, `AWS_LWA_ASYNC_INIT` entrou
-em ação como previsto — sem reiniciar a função, só empurrando o resto da
-espera para a primeira invocação (**10,6s cobrados nela**). Chamadas
-seguintes, com a função já quente, respondem em poucos milissegundos —
-confirmado com uma sequência real: 15 ms, depois 126 ms, depois 4 ms. Trocar
-dinheiro incerto por alguns segundos ocasionais de espera foi a troca certa
-aqui.
+The price of that choice, to be honest: unlike an always-on EC2, the Lambda "cools down"
+after sitting idle. Measured for real on AWS, Spring Boot takes **8.2 seconds** to start;
+since that goes past the ~9.8 s of initialization with extra CPU that Lambda offers,
+`AWS_LWA_ASYNC_INIT` kicked in as expected — without restarting the function, just
+pushing the rest of the wait to the first invocation (**10.6 s billed on it**). Later
+calls, with the function already warm, answer in a few milliseconds — confirmed with a
+real sequence: 15 ms, then 126 ms, then 4 ms. Trading uncertain money for a few seconds
+of occasional waiting was the right trade here.
 
-### Por que a página também virou Lambda, e não S3 + CloudFront
+### Why the page also became a Lambda instead of S3 + CloudFront
 
-Mesma investigação da EC2, resultado parecido. **S3 não tem Always Free** — só
-os 12 meses da conta, iguais aos da EC2 já descartada. O custo real seria
-minúsculo (a página inteira tem menos de 30 KB), mas não seria *garantido*
-zero, e essa garantia era exatamente o combinado.
+Same investigation as EC2, similar result. **S3 has no Always Free** — only the account's
+12 months, the same as the EC2 already ruled out. The real cost would be tiny (the whole
+page is under 30 KB), but it wouldn't be *guaranteed* zero, and that guarantee was
+exactly the deal.
 
-CloudFront, ao contrário, **é Always Free de verdade** (1 TB de saída e 10
-milhões de requisições por mês, para sempre) — mas normalmente precisa de uma
-origem, e essa origem costuma ser o próprio S3 que acabou de ser descartado.
+CloudFront, on the other hand, **is truly Always Free** (1 TB of egress and 10 million
+requests a month, forever) — but it usually needs an origin, and that origin is usually
+the very S3 that was just ruled out.
 
-A saída: a mesma arquitetura da API e do coletor. Esta Lambda, porém, não usa
-o AWS Lambda Web Adapter — não há Spring Boot nenhum para adaptar. É um
-handler Lambda nativo (`ManipuladorDaPagina::handleRequest`), sem processo
-externo, sem servidor HTTP embutido: os três arquivos ficam empacotados como
-recursos dentro do próprio jar, e o handler só decide qual devolver a partir
-do caminho da requisição. O cold start é uma fração do da API, porque não há
-JVM de framework nenhuma para subir — só uma classe e um `Map`.
+The way out: the same architecture as the API and the collector. This Lambda, however,
+doesn't use the AWS Lambda Web Adapter — there is no Spring Boot to adapt. It's a native
+Lambda handler (`ManipuladorDaPagina::handleRequest`), with no external process and no
+embedded HTTP server: the three files are packaged as resources inside the jar itself,
+and the handler only decides which one to return from the request path. Its cold start is
+a fraction of the API's, because there is no framework JVM to bring up — just a class and
+a `Map`.
 
-`web/` continua sendo a única fonte de verdade da página, sem build e sem
-framework. `infra/preparar_pagina.py` copia os três arquivos para dentro do
-módulo `pagina/` antes do empacotamento — e é o único lugar onde o endereço da
-API, escrito em `painel.js`, é trocado do `localhost` de desenvolvimento para
-o endereço público de verdade. A cópia nunca é editada à mão; rodar o script
-de novo sempre a sobrescreve.
+`web/` remains the single source of truth for the page, with no build and no framework.
+`infra/preparar_pagina.py` copies the three files into the `pagina/` module before
+packaging — and it is the only place where the API address, written in `painel.js`, is
+swapped from the development `localhost` to the real public address. The copy is never
+edited by hand; running the script again always overwrites it.
 
-### Por que evento com código fechado, e não log corrido
+### Why a closed-code event, and not a running log
 
-`tipo` e `motivo` são códigos de uma lista fechada — nunca texto livre, nunca
-mensagem de exceção crua.
+`tipo` (type) and `motivo` (reason) are codes from a closed list — never free text, never
+a raw exception message.
 
-Mensagem crua mais cedo ou mais tarde carrega junto um nome de usuário ou um
-caminho interno, e aí o dado pessoal entra pela porta dos fundos sem ninguém ter
-decidido isso. Além do risco, ela quebra o agrupamento: `"Connection refused to
-servidor-a"` e `"Connection refused to servidor-b"` são duas strings diferentes
-e uma única causa. Com código fechado, três falhas pelo mesmo motivo aparecem como
-"3 falhas, todas pela mesma dependência indisponível" — que é a informação útil.
-"3 falhas" não é.
+Sooner or later a raw message carries a username or an internal path along with it, and
+then personal data comes in through the back door without anyone having decided that. On
+top of the risk, it breaks grouping: `"Connection refused to servidor-a"` and
+`"Connection refused to servidor-b"` are two different strings and a single cause. With a
+closed code, three failures for the same reason show up as "3 failures, all from the same
+unavailable dependency" — which is the useful information. "3 failures" is not.
 
-### Por que a lista de tipos e motivos vive na configuração
+### Why the list of types and reasons lives in configuration
 
-`tipo` e `motivo` são lista fechada, mas a lista mora no `application.yml`, por
-aplicação — não num `enum` Java. Acrescentar um código novo passa a ser mudança
-de configuração em vez de recompilação e deploy, sem deixar de ser fechado: o
-que não está declarado é recusado com `400`.
+`tipo` and `motivo` are a closed list, but the list lives in `application.yml`, per
+application — not in a Java `enum`. Adding a new code becomes a configuration change
+instead of a recompile and deploy, without ceasing to be closed: whatever isn't declared
+is refused with `400`.
 
-O mesmo bloco de configuração declara quem pode publicar, com que chave, com que
-códigos e com que volume. Manter as quatro coisas juntas evita o caso clássico
-de alguém cadastrar uma chave nova e esquecer do limite.
+The same configuration block declares who may publish, with which key, with which codes
+and at what volume. Keeping the four together avoids the classic case of someone
+registering a new key and forgetting the limit.
 
-### Por que valor de contexto só aceita código
+### Why context values only accept codes
 
-O modelo permite campos de contexto extras (`campus`, `fornecedorTipo`) desde que
-não identifiquem pessoa. Só que "não identifica pessoa" não se verifica sozinho —
-então a regra virou formato: chave declarada na configuração, e valor obrigado a
-casar com `^[a-z0-9][a-z0-9_.-]{0,39}$`.
+The model allows extra context fields (`campus`, `fornecedorTipo`) as long as they don't
+identify a person. But "doesn't identify a person" can't verify itself — so the rule
+became format: the key must be declared in configuration, and the value must match
+`^[a-z0-9][a-z0-9_.-]{0,39}$`.
 
-`unidade_2` passa. `Joao da Silva` e `joao@exemplo.com` não. É uma barreira
-estrutural, não um pedido de boa vontade ao publicador.
+`unidade_2` passes. `Joao da Silva` and `joao@exemplo.com` don't. It is a structural
+barrier, not a request for goodwill from the publisher.
 
-### Como as tabelas do DynamoDB foram modeladas
+### How the DynamoDB tables were modeled
 
-Em banco relacional você modela os dados e depois escreve qualquer consulta. No
-DynamoDB é o contrário: **a tabela é desenhada em função das consultas**, porque
-o que a chave não atende exige varrer a tabela inteira — que é o que fica lento
-e caro conforme o histórico cresce.
+In a relational database you model the data and then write any query. In DynamoDB it's the
+other way around: **the table is designed around the queries**, because whatever the key
+doesn't serve requires scanning the whole table — which is what gets slow and expensive as
+history grows.
 
-Toda pergunta do painel tem a forma *"do sistema X, entre tal e tal hora"*, e as
-chaves saem direto disso:
+Every dashboard question has the shape *"of system X, between such and such time"*, and
+the keys come straight from that:
 
-| | Verificações | Eventos |
+| | Checks | Events |
 |---|---|---|
-| Partição | `sistemaId` | `sistema` |
-| Ordenação | `momento` | `momento#identificador` |
+| Partition | `sistemaId` | `sistema` |
+| Sort | `momento` | `momento#identificador` |
 
-Nenhuma consulta precisa de varredura. A fita de 24 h é uma faixa de ordenação;
-a última verificação é a mesma partição em ordem invertida com limite 1.
+No query needs a scan. The 24 h strip is a sort-key range; the latest check is the same
+partition in reverse order with limit 1.
 
-**São duas tabelas, e não uma.** Existe a técnica de *single-table design*, que
-junta tudo numa tabela só; ela vale quando uma única consulta precisa trazer
-entidades de tipos diferentes de uma vez. Aqui disponibilidade e eventos são
-sempre consultados separadamente, então ela cobraria complexidade sem entregar
-nada.
+**Two tables, not one.** There is a technique called *single-table design*, which puts
+everything into one table; it pays off when a single query must bring entities of
+different types at once. Here availability and events are always queried separately, so
+it would charge complexity and deliver nothing.
 
-**As chaves de ordenação são diferentes de propósito.** Na verificação, a chave
-é só o momento: se o coletor rodar duas vezes no mesmo instante, a segunda
-escrita substitui a primeira, e a gravação vira idempotente sem uma linha de
-código — o que importa quando o coletor for uma Lambda, que pode ser invocada
-duas vezes para o mesmo disparo. No evento, a chave carrega um identificador
-junto: dois eventos podem acontecer no mesmo milissegundo, e ali sobrescrever
-seria perder dado sem nenhum erro aparecer.
+**The sort keys are different on purpose.** For a check, the key is just the moment: if
+the collector runs twice at the same instant, the second write replaces the first, and
+writing becomes idempotent without a line of code — which matters once the collector is a
+Lambda, which can be invoked twice for the same trigger. For an event, the key carries an
+identifier along: two events can happen in the same millisecond, and overwriting there
+would mean losing data with no error showing up.
 
-**Capacidade provisionada, não sob demanda.** O Always Free cobre 25 unidades de
-leitura e 25 de escrita provisionadas; o modo sob demanda é cobrado por
-requisição. Com 5 de cada por tabela sobra folga larga e o total fica bem abaixo
-do limite gratuito.
+**Provisioned capacity, not on-demand.** Always Free covers 25 provisioned read units and
+25 write units; on-demand mode is billed per request. With 5 of each per table there is
+ample headroom and the total stays well below the free limit.
 
-**TTL nativo:** cada item carrega a data em que deve expirar, e o DynamoDB apaga
-sozinho — sem rotina de limpeza para escrever nem manter.
+**Native TTL:** each item carries the date it should expire, and DynamoDB deletes it on
+its own — no cleanup routine to write or maintain.
 
-### Quantas dependências o coletor carrega, e por quê
+### How many dependencies the collector carries, and why
 
-Até o passo 4 o coletor declarava **zero** dependências de execução: cliente
-HTTP, leitura de configuração e concorrência já vêm no JDK 21. O jar tinha 17 KB.
+Up to step 4 the collector declared **zero** runtime dependencies: HTTP client,
+configuration reading and concurrency all ship with JDK 21. The jar was 17 KB.
 
-Para gravar no DynamoDB isso não se sustenta. O protocolo exige assinatura
-SigV4, e implementar criptografia à mão para economizar biblioteca seria uma
-troca ruim. O SDK entrou, e o jar foi para **6,9 MB** — cerca de **700 ms** a
-mais na partida, que numa função invocada a cada 5 minutos é custo permanente.
+That doesn't hold up for writing to DynamoDB. The protocol requires SigV4 signing, and
+implementing cryptography by hand to save a library would be a bad trade. The SDK came
+in, and the jar went to **6.9 MB** — about **700 ms** more at startup, which for a
+function invoked every 5 minutes is a permanent cost.
 
-O que dá para fazer é cortar o supérfluo. O SDK traz por padrão dois clientes
-HTTP (Netty e Apache), ambos servidores de rede completos; a Lambda faz poucas
-chamadas síncronas, então ambos foram excluídos em favor do cliente simples do
-JDK.
+What can be done is cutting the superfluous. By default the SDK brings two HTTP clients
+(Netty and Apache), both full network servers; the Lambda makes few synchronous calls, so
+both were excluded in favor of the simple JDK client.
 
-Os alvos continuam sendo verificados em paralelo com **threads virtuais** do
-Java 21. A espera é de rede, não de processamento; em série, dez alvos custariam
-a soma de dez esperas — e a Lambda cobra por tempo de execução.
+The targets are still checked in parallel with Java 21 **virtual threads**. The wait is
+network, not processing; in series, ten targets would cost the sum of ten waits — and
+Lambda bills by execution time.
 
-### Por que o coletor duplica código da API
+### Why the collector duplicates code from the API
 
-A classe `Verificacao` e o formato das chaves são quase iguais aos do `api/`, e a
-duplicação é deliberada. Um jar compartilhado entre as duas peças viraria, com o
-tempo, um caminho de acoplamento: uma mudança no formato de leitura da API
-poderia quebrar o coletor rodando em produção sem ninguém ter tocado nele.
+The `Verificacao` class and the key format are nearly identical to the ones in `api/`, and
+the duplication is deliberate. A jar shared between the two pieces would, over time,
+become a coupling path: a change to the API's read format could break the collector
+running in production without anyone having touched it.
 
-O preço dessa escolha é real e vale nomear: **o único contrato entre as peças é
-o formato do item no banco**, e ele pode divergir sem nada quebrar visivelmente —
-o coletor grava, a API não acha, e o painel fica vazio sem uma linha de erro.
+The price of this choice is real and worth naming: **the only contract between the pieces
+is the format of the item in the database**, and it can diverge without anything visibly
+breaking — the collector writes, the API doesn't find it, and the dashboard is empty
+without a single error line.
 
-Por isso o formato literal da chave (`2026-09-01T10:00:00.000Z`) está fixado em
-teste dos **dois** lados, e há um teste na API que lê um item escrito no formato
-exato do coletor.
+That's why the literal key format (`2026-09-01T10:00:00.000Z`) is pinned by a test on
+**both** sides, and there is a test in the API that reads an item written in the exact
+format of the collector.
 
-Esse teste não é hipotético: quando as peças se encontraram pela primeira vez, a
-API respondeu `500`. O coletor grava o tempo decorrido também nas falhas — 5000 ms
-de tempo esgotado é informação diferente de 30 ms de conexão recusada — e o
-modelo da API recusa "não respondeu com tempo de resposta". As duas estavam
-certas isoladamente e incompatíveis juntas. A conciliação ficou na leitura: o
-tempo só é lido quando o alvo respondeu, porque "quanto se esperou até desistir"
-não é tempo de resposta, e mostrar `5000 ms` ao lado de um indicador vermelho
-faria a tela mentir.
+That test isn't hypothetical: when the pieces first met, the API answered `500`. The
+collector also records the elapsed time on failures — 5000 ms of timeout is different
+information from 30 ms of connection refused — and the API's model refuses "didn't respond
+with a response time". Both were right in isolation and incompatible together. The
+reconciliation lives in the read: the time is only read when the target responded, because
+"how long we waited before giving up" is not response time, and showing `5000 ms` next to a
+red indicator would make the screen lie.
 
-### Por que a página não tem framework
+### Why the page has no framework
 
-O painel é HTML, CSS e JavaScript puros. Não é purismo: o destino dele é ser
-servido como está, sem transformação — hoje por uma Lambda, e um framework
-acrescentaria um passo de build entre escrever e publicar, mais uma coisa para
-quebrar, versionar e manter, em troca de conveniência que uma tela com três
-cartões não precisa.
+The dashboard is plain HTML, CSS and JavaScript. It's not purism: its destination is to be
+served as is, without transformation — today by a Lambda, and a framework would add a
+build step between writing and publishing, one more thing to break, version and maintain,
+in exchange for a convenience that a screen with three cards doesn't need.
 
-A regra de negócio também não está lá. Fita, percentual e estado de bloco são
-calculados na API; a página só desenha o que recebe. Se o cálculo vivesse no
-JavaScript, ele teria de ser reescrito e testado de novo em qualquer outro
-consumidor — e sairia do alcance dos testes automatizados.
+The business rule isn't there either. The strip, the percentage and the block state are
+computed in the API; the page only draws what it receives. If the calculation lived in
+JavaScript, it would have to be rewritten and tested again in any other consumer — and it
+would leave the reach of the automated tests.
 
-### Por que o banco é o único ponto de encontro
+### Why the database is the only meeting point
 
-Coletor e API nunca se chamam — nem quando os dois viraram Lambda. Se o
-coletor tivesse que avisar a API a cada verificação, uma API fora do ar (ou
-fria, ainda inicializando) viraria buraco no histórico, e as duas Lambdas
-ficariam acopladas por disponibilidade uma da outra, exatamente o problema que
-"não se chamam entre si" existe para evitar. Escrevendo direto no DynamoDB, o
-coletor não depende de ninguém, e nenhuma VPC ou NAT Gateway — que cobra por
-hora só de existir — precisa entrar na conta.
+The collector and the API never call each other — not even when both became Lambdas. If
+the collector had to notify the API on every check, an API that was down (or cold, still
+initializing) would become a hole in the history, and the two Lambdas would be coupled by
+each other's availability, exactly the problem "they don't call each other" exists to
+avoid. By writing straight to DynamoDB, the collector depends on nobody, and no VPC or NAT
+Gateway — which bills by the hour just for existing — has to enter the bill.
 
-## Modelo de evento
+## Event model
 
-Cada sistema publica em `POST /eventos`, autenticado por chave própria da
-aplicação.
+Each system publishes to `POST /eventos`, authenticated by the application's own key.
 
 ```json
 {
@@ -355,106 +341,105 @@ aplicação.
 }
 ```
 
-- `tipo` e `motivo` vêm de lista fechada.
-- `resultado` é `sucesso` ou `falha`. `motivo` só aparece em falha.
-- Campos de contexto adicionais são permitidos desde que não identifiquem
-  pessoa (ex.: `campus`, `fornecedorTipo`).
+- `tipo` and `motivo` come from a closed list.
+- `resultado` is `sucesso` (success) or `falha` (failure). `motivo` only appears on failure.
+- Additional context fields are allowed as long as they don't identify a person (e.g.
+  `campus`, `fornecedorTipo`).
 
-Guia completo, com exemplo em Python e o porquê de cada regra:
+Full guide, with a Python example and the reason behind each rule (in Portuguese):
 [`infra/integracao-publicador.md`](infra/integracao-publicador.md).
 
 ## Endpoints
 
-| Método | Rota | O que faz | Estado |
+| Method | Route | What it does | State |
 |---|---|---|---|
-| `GET` | `/` | Ponto de partida: nome do serviço e os endpoints disponíveis | no ar |
-| `GET` | `/ping` | Verificação de vida da própria API | no ar |
-| `GET` | `/sistemas` | Lista os sistemas monitorados com o estado de cada um agora | no ar |
-| `GET` | `/sistemas/{id}/disponibilidade` | Fita das últimas 24 h em blocos de 15 min, com o percentual | no ar |
-| `POST` | `/eventos` | Recebe evento de negócio, autenticado por chave da aplicação | no ar |
-| `GET` | `/sistemas/{id}/eventos` | Contagem do dia por tipo e resultado, falhas por motivo, e os últimos eventos | no ar |
+| `GET` | `/` | Starting point: service name and available endpoints | live |
+| `GET` | `/ping` | Liveness check of the API itself | live |
+| `GET` | `/sistemas` | Lists the monitored systems with each one's current state | live |
+| `GET` | `/sistemas/{id}/disponibilidade` | Strip of the last 24 h in 15-minute blocks, with the percentage | live |
+| `POST` | `/eventos` | Receives a business event, authenticated by the application key | live |
+| `GET` | `/sistemas/{id}/eventos` | Day's count by type and result, failures by reason, and the latest events | live |
 
-Todo erro sai no formato ProblemDetail (RFC 7807), com um campo `codigo` estável
-para o cliente decidir o que fazer sem depender do texto:
+Every error comes out in ProblemDetail format (RFC 7807), with a stable `codigo` field so
+the client can decide what to do without depending on the text:
 
-| Situação | Status | `codigo` |
+| Situation | Status | `codigo` |
 |---|---|---|
-| Chave ausente ou desconhecida | `401` | `chave_invalida` |
-| Chave publicando por outro sistema | `403` | `publicacao_nao_autorizada` |
-| Tipo ou motivo fora da lista fechada | `400` | `tipo_desconhecido`, `motivo_desconhecido` |
-| Campo que a API não conhece no payload | `400` | `corpo_ilegivel` |
-| Volume acima do combinado | `429` | `limite_excedido` |
+| Missing or unknown key | `401` | `chave_invalida` |
+| Key publishing for another system | `403` | `publicacao_nao_autorizada` |
+| Type or reason outside the closed list | `400` | `tipo_desconhecido`, `motivo_desconhecido` |
+| Field the API doesn't know in the payload | `400` | `corpo_ilegivel` |
+| Volume above the agreed limit | `429` | `limite_excedido` |
 
-**Nenhuma resposta de erro devolve conteúdo da requisição.** Num portal cuja regra
-é que dado pessoal não atravessa, a mensagem de erro é justamente por onde ele
-passaria sem ninguém perceber.
+**No error response returns content from the request.** In a portal whose rule is that
+personal data does not cross, the error message is precisely where it would pass through
+unnoticed.
 
-## Escopo da versão 1
+## Version 1 scope
 
-Fechado. Alerta, login, gráfico histórico e métrica agregada de longo prazo
-ficam para depois.
+Closed. Alerts, login, historical charts and long-term aggregated metrics are left for
+later.
 
-**Disponibilidade**
-- Sistema monitorado tem nome e URL. A lista vem de configuração externa, nunca
-  do repositório.
-- Verificação a cada 5 minutos: horário, respondeu ou não, tempo de resposta.
-- Na tela: indicador verde/vermelho, tempo de resposta atual e disponibilidade
-  das últimas 24 h em fita de blocos de 15 minutos.
+**Availability**
+- A monitored system has a name and a URL. The list comes from external configuration,
+  never from the repository.
+- Check every 5 minutes: time, whether it responded, response time.
+- On screen: green/red indicator, current response time and availability over the last
+  24 h as a strip of 15-minute blocks.
 
-**Eventos**
-- `POST /eventos` com chave por aplicação.
-- Um único publicador na v1, escolhido por ter volume diário suficiente para
-  validar a tela (dezenas de eventos/dia, contra ~1 por dia nos demais
-  candidatos).
-- Na tela, por sistema: contagem do dia agrupada por tipo e resultado
-  ("47 sucesso, 3 falha") e lista dos últimos eventos com horário, tipo,
-  resultado e motivo. Falha sempre agrupada por motivo.
+**Events**
+- `POST /eventos` with a key per application.
+- A single publisher in v1, chosen because it has enough daily volume to validate the
+  screen (dozens of events/day, against ~1 a day for the other candidates).
+- On screen, per system: the day's count grouped by type and result ("47 success, 3
+  failure") and a list of the latest events with time, type, result and reason. Failures
+  are always grouped by reason.
 
-**Contenção de volume**
-- TTL no DynamoDB: registros expiram sozinhos, 30 dias como ponto de partida.
-- Limite de escrita por aplicação: se um sistema disparar volume anormal, o
-  portal para de aceitar daquela chave e registra o silenciamento.
+**Volume containment**
+- TTL on DynamoDB: records expire on their own, 30 days as a starting point.
+- Write limit per application: if a system fires an abnormal volume, the portal stops
+  accepting from that key and records the silencing.
 
-## Duas instâncias
+## Two instances
 
-Mesmo código, dois ambientes.
+Same code, two environments.
 
-A **privada** monitora e recebe eventos dos sistemas reais, atrás de
-autenticação. A **pública** é a demo deste repositório: monitora alvos
-fictícios e recebe eventos sintéticos.
+The **private** one monitors and receives events from the real systems, behind
+authentication. The **public** one is this repository's demo: it monitors fictional
+targets and receives synthetic events.
 
-Nada da instância privada — URL interna, nome de sistema, IP ou chave — aparece
-em código, configuração versionada, README ou imagem. É por isso que os
-identificadores neste documento são genéricos, e por isso que a lista de alvos
-vem sempre de configuração externa.
+Nothing from the private instance — internal URL, system name, IP or key — appears in
+code, versioned configuration, README or images. That is why the identifiers in this
+document are generic, and why the list of targets always comes from external
+configuration.
 
-## Como rodar
+## How to run
 
-Requer apenas **Java 21**. O Maven vem junto no repositório (Maven Wrapper),
-então não é preciso instalar Maven.
+Requires only **Java 21**. Maven ships with the repository (Maven Wrapper), so there is
+no need to install Maven.
 
 ```bash
 cd api && ./mvnw spring-boot:run
 ```
 
-No PowerShell, use `.\mvnw.cmd spring-boot:run`. A aplicação sobe em
+On PowerShell, use `.\mvnw.cmd spring-boot:run`. The application starts at
 `http://localhost:8080`.
 
 ```bash
 curl http://localhost:8080/sistemas
 ```
 
-### O coletor
+### The collector
 
-Requer apenas Java 21. A lista de alvos **nunca** vem do repositório: copie
-`coletor/alvos.exemplo.properties` para `alvos.properties` (bloqueado no
-`.gitignore`) e edite.
+Requires only Java 21. The list of targets **never** comes from the repository: copy
+`coletor/alvos.exemplo.properties` to `alvos.properties` (blocked in `.gitignore`) and
+edit it.
 
 ```bash
 cd coletor && ./mvnw -q package && java -jar target/sentinela-coletor-0.0.1-SNAPSHOT.jar alvos.properties
 ```
 
-Saída de uma rodada:
+Output of one round:
 
 ```
 verificando 3 alvo(s), tempo limite de 5000 ms
@@ -464,148 +449,144 @@ verificando 3 alvo(s), tempo limite de 5000 ms
   3 alvo(s) verificado(s), 1 fora do ar
 ```
 
-Na Lambda não há disco para arquivo de configuração, então a lista vem da
-variável de ambiente `SENTINELA_ALVOS`, no formato `id=url;id=url`. O tempo
-limite sai de `SENTINELA_TIMEOUT_MS` (padrão 5000).
+On Lambda there is no disk for a configuration file, so the list comes from the
+`SENTINELA_ALVOS` environment variable, in the format `id=url;id=url`. The timeout comes
+from `SENTINELA_TIMEOUT_MS` (default 5000).
 
-Por enquanto o coletor só imprime o resultado: ele e a API se encontram no banco,
-e o banco compartilhado só existe a partir do passo 4.
+For now the collector only prints the result: it and the API meet in the database, and the
+shared database only exists from step 4.
 
-### Com DynamoDB em vez de memória
+### With DynamoDB instead of memory
 
-Sobe uma cópia do DynamoDB na sua máquina — sem conta AWS e sem custo:
+Starts a copy of DynamoDB on your machine — no AWS account and no cost:
 
 ```bash
 docker compose up -d
 ```
 
-E a API apontando para ela:
+And the API pointing to it:
 
 ```bash
 cd api && SPRING_PROFILES_ACTIVE=local,dynamo SENTINELA_DYNAMO_ENDPOINT=http://localhost:8001 SENTINELA_DYNAMO_CRIAR_TABELAS=true ./mvnw spring-boot:run
 ```
 
-Sem o perfil `dynamo`, valem os repositórios em memória e o SDK da AWS nem entra
-no contexto — dá para rodar a aplicação e a suíte inteira sem banco nenhum por
-perto. Os testes de integração são pulados quando o DynamoDB Local não está no
-ar; no CI ele sobe pelo mesmo `docker-compose.yml`, então lá eles sempre rodam.
+Without the `dynamo` profile, the in-memory repositories apply and the AWS SDK doesn't
+even enter the context — you can run the application and the entire suite with no
+database around. The integration tests are skipped when DynamoDB Local isn't up; in CI it
+comes up from the same `docker-compose.yml`, so there they always run.
 
-### O coletor gravando no banco
+### The collector writing to the database
 
-Com o DynamoDB Local no ar, o coletor deixa de só imprimir:
+With DynamoDB Local up, the collector stops just printing:
 
 ```bash
 cd coletor && SENTINELA_DYNAMO_TABELA=sentinela-verificacoes SENTINELA_DYNAMO_ENDPOINT=http://localhost:8001 java -jar target/sentinela-coletor-0.0.1-SNAPSHOT.jar alvos.properties
 ```
 
-Sem a variável `SENTINELA_DYNAMO_TABELA` ele apenas imprime, como antes. Com
-ela, faz as duas coisas — e na Lambda o que vai para a saída padrão cai no
-CloudWatch Logs, então imprimir continua útil.
+Without the `SENTINELA_DYNAMO_TABELA` variable it only prints, as before. With it, it does
+both — and on Lambda what goes to standard output lands in CloudWatch Logs, so printing
+is still useful.
 
-Use no `alvos.properties` os mesmos ids do catálogo da API, senão o painel não
-tem onde mostrar o que foi medido.
+Use the same ids as the API catalog in `alvos.properties`, otherwise the dashboard has
+nowhere to show what was measured.
 
-### Na AWS
+### On AWS
 
-A pasta [`infra/`](infra/) descreve, em CloudFormation, o que sobe: as duas
-tabelas, as três funções Lambda (coletor, API e página), os papéis IAM, o
-agendamento de 5 em 5 minutos e os dois endereços públicos (Function URL).
+The [`infra/`](infra/) folder describes, in CloudFormation, what goes up: the two tables,
+the three Lambda functions (collector, API and page), the IAM roles, the 5-minute schedule
+and the two public addresses (Function URLs).
 
-**Estado real, ambiente `publico`: tudo no ar.** Tabelas, coletor, API e
-página rodam de verdade na conta AWS —
-**[o painel](https://ajswegtqzqq75cxnsidkrk4jxy0qqzjt.lambda-url.us-east-1.on.aws/)**
-é o link único, servido pela própria Lambda, chamando a API pública, lendo do
-DynamoDB real. Ver [`infra/README.md`](infra/README.md) para o porquê de cada
-decisão, o custo estimado e o procedimento para remover tudo.
+**Actual state, `publico` environment: everything is live.** Tables, collector, API and
+page run for real in the AWS account —
+**[the dashboard](https://ajswegtqzqq75cxnsidkrk4jxy0qqzjt.lambda-url.us-east-1.on.aws/)**
+is the single link, served by the Lambda itself, calling the public API, reading from the
+real DynamoDB. See [`infra/README.md`](infra/README.md) (in Portuguese) for the reason
+behind each decision, the estimated cost and the procedure to remove everything.
 
-**Custo esperado: US$ 0/mês, para sempre** — nada aqui depende da idade da
-conta. O uso fica uma ou duas ordens de grandeza abaixo de cada limite do
-nível gratuito.
+**Expected cost: US$ 0/month, forever** — nothing here depends on the account's age. Usage
+stays one or two orders of magnitude below each free-tier limit.
 
-O script `infra/implantar.sh` mostra cada comando e pede confirmação antes de
-executar. A lista de alvos não fica em nenhum arquivo versionado: é digitada na
-hora do deploy, porque numa instância privada ela carrega URL interna.
+The `infra/implantar.sh` script shows each command and asks for confirmation before
+running it. The list of targets isn't kept in any versioned file: it is typed in at deploy
+time, because on a private instance it carries an internal URL.
 
-### O painel
+### The dashboard
 
-Sirva a pasta `web/` em qualquer servidor estático. A porta 5500 é a que já vem
-autorizada no CORS da API:
+Serve the `web/` folder on any static server. Port 5500 is the one already authorized in
+the API's CORS:
 
 ```bash
 python -m http.server 5500 --directory web --bind 127.0.0.1
 ```
 
-E abra `http://127.0.0.1:5500`.
+And open `http://127.0.0.1:5500`.
 
-A API só entrega resposta às origens declaradas em `sentinela.origens-permitidas`,
-no `application.yml`. Se você servir a página em outra porta, acrescente a origem
-lá — senão o navegador recusa a resposta e a página exibe o aviso de conexão.
+The API only answers origins declared in `sentinela.origens-permitidas`, in
+`application.yml`. If you serve the page on another port, add the origin there —
+otherwise the browser refuses the response and the page shows the connection warning.
 
-No perfil `local`, que é o padrão, a aplicação semeia 24 h de verificações
-sintéticas na subida — o coletor que gera medição de verdade só existe no passo
-5. Sem isso os endpoints responderiam corretamente uma tela vazia, e não daria
-para conferir se a fita e o percentual estão certos. Fora do perfil `local` nada
-é semeado: dado sintético misturado com medição real seria pior do que dado
-nenhum.
+In the `local` profile, which is the default, the application seeds 24 h of synthetic
+checks at startup — the collector that produces real measurements only exists from step 5.
+Without that, the endpoints would correctly answer an empty screen, and there would be no
+way to check whether the strip and the percentage are right. Outside the `local` profile
+nothing is seeded: synthetic data mixed with real measurement would be worse than no data.
 
-Para rodar os testes:
+To run the tests:
 
 ```bash
 cd api && ./mvnw test
 ```
 
-### A página como Lambda, local
+### The page as a Lambda, locally
 
-`pagina/` não é necessário para desenvolver a página no dia a dia — o
-`python -m http.server` acima já basta. Ele existe para reproduzir localmente
-exatamente o que roda na AWS, ou para rodar os testes do handler:
+`pagina/` is not needed to develop the page day to day — the `python -m http.server`
+above is enough. It exists to reproduce locally exactly what runs on AWS, or to run the
+handler tests:
 
 ```bash
 python infra/preparar_pagina.py
 cd pagina && ./mvnw test
 ```
 
-Sem argumento, o script copia `web/` como está, sem trocar o endereço da API
-— é o que o CI também faz.
+Without an argument, the script copies `web/` as it is, without swapping the API address
+— which is what CI does too.
 
-## Estado atual
+## Current state
 
-Cada etapa funcionando antes da próxima. Nada sobe para a AWS antes de rodar local.
+Each stage working before the next. Nothing goes up to AWS before running locally.
 
-- [x] **1.** Spring Boot local, banco local, lista de sistemas fixa no código,
-      endpoints de disponibilidade respondendo
-- [x] **2.** Página simples lendo da API local
-- [x] **3.** `POST /eventos` funcionando local, eventos enviados na mão via curl
-- [x] **4.** Troca do banco local para DynamoDB
-- [x] **5.** Coletor em Java puro, local primeiro, depois em Lambda com
-      EventBridge — verifica em paralelo, classifica cada modo de falha, grava
-      no DynamoDB e **roda de verdade na AWS**, a cada 5 minutos, sozinho
-- [x] **6.** Deploy: API e página, ambas em Lambda com Function URL —
-      **tudo no ar na AWS**: coletor mede, grava no DynamoDB; API lê e grava;
-      página serve o painel e chama a API pelo navegador. Um único link.
-- [ ] **7.** Publicação de eventos reais pelo sistema de origem
+- [x] **1.** Local Spring Boot, local database, fixed list of systems in code,
+      availability endpoints responding
+- [x] **2.** Simple page reading from the local API
+- [x] **3.** `POST /eventos` working locally, events sent by hand via curl
+- [x] **4.** Swapping the local database for DynamoDB
+- [x] **5.** Plain Java collector, local first, then on Lambda with EventBridge — checks in
+      parallel, classifies each failure mode, writes to DynamoDB and **runs for real on
+      AWS**, every 5 minutes, on its own
+- [x] **6.** Deploy: API and page, both on Lambda with a Function URL — **everything live
+      on AWS**: the collector measures and writes to DynamoDB; the API reads and writes;
+      the page serves the dashboard and calls the API from the browser. A single link.
+- [ ] **7.** Publishing of real events by the source system
 
-Como parte do escopo e não como extra, já de pé: **118 testes** (79 na API, 33
-no coletor, 6 na página) cobrindo cálculo de disponibilidade, agregação de
-evento por motivo, limite de escrita por aplicação, rejeição de payload
-malformado, os quatro modos de falha do coletor, a regra de CORS e a
-leitura/escrita real contra DynamoDB Local; e **CI no GitHub Actions** rodando
-tudo a cada push, em três jobs paralelos com o próprio DynamoDB Local subindo
-no runner Linux — que é o que pega o que só quebra fora do Windows.
+As part of the scope and not as an extra, already in place: **118 tests** (79 in the API,
+33 in the collector, 6 in the page) covering availability calculation, event aggregation by
+reason, per-application write limit, rejection of malformed payloads, the collector's four
+failure modes, the CORS rule and real reads/writes against DynamoDB Local; and **CI on
+GitHub Actions** running everything on every push, in three parallel jobs with DynamoDB
+Local itself coming up on the Linux runner — which is what catches what only breaks outside
+Windows.
 
-Tratamento explícito de erro cobrindo cada modo previsto no escopo: alvo que
-não responde (`TEMPO_ESGOTADO`), alvo lento demais (mesmo código, tempo
-decorrido registrado), alvo com porta fechada ou host inexistente
-(`CONEXAO_RECUSADA`), alvo respondendo com erro (`STATUS_DE_ERRO`), e chave,
-tipo, motivo ou volume inválidos em `POST /eventos`, cada um com seu próprio
-código de resposta.
+Explicit error handling covering each mode foreseen in the scope: a target that doesn't
+respond (`TEMPO_ESGOTADO`, timeout), a target that is too slow (same code, elapsed time
+recorded), a target with a closed port or nonexistent host (`CONEXAO_RECUSADA`, connection
+refused), a target responding with an error (`STATUS_DE_ERRO`), and an invalid key, type,
+reason or volume on `POST /eventos`, each with its own response code.
 
-## Custo
+## Cost
 
-Conta AWS no plano gratuito. Alerta no AWS Budgets configurado antes de subir
-qualquer recurso — inclusive um "zero-spend budget", que avisa no primeiro
-centavo. Sem NAT Gateway, que cobra por hora só de existir; sem EC2 nem S3,
-que só são gratuitos nos 12 meses da conta, não do uso. Preferência sempre
-pelo que estiver no Always Free — foi o critério que decidiu o DynamoDB, e
-depois a Lambda para as três peças de código, página incluída. Contas
-detalhadas em [`infra/README.md`](infra/README.md).
+AWS account on the free plan. An AWS Budgets alert configured before bringing up any
+resource — including a "zero-spend budget", which warns at the first cent. No NAT Gateway,
+which bills by the hour just for existing; no EC2 or S3, which are only free in the
+account's 12 months, not by use. A preference always for what is in Always Free — that was
+the criterion that decided DynamoDB, and later Lambda for all three pieces of code, the
+page included. Detailed calculations in [`infra/README.md`](infra/README.md).
