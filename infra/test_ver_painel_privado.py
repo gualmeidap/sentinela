@@ -1,3 +1,4 @@
+import getpass
 import http.client
 import http.server
 import json
@@ -40,12 +41,16 @@ class DestinoNoProxyTest(unittest.TestCase):
 
 
 class ConfiguracaoTest(unittest.TestCase):
+    @staticmethod
+    def sem_variaveis():
+        return mock.patch.dict(os.environ, {"SENTINELA_CHAVE_LEITURA": "", "SENTINELA_URL_PRIVADA": ""})
+
     def test_chave_ausente_ou_invalida_para_o_programa_sem_repetir_o_valor(self):
         for valor in ("", "curta", "com espaco no meio 1234567890", "linha\nnova-1234567890123456"):
             with self.subTest(tamanho=len(valor)):
                 with mock.patch.dict(os.environ, {"SENTINELA_CHAVE_LEITURA": valor}):
                     with self.assertRaises(SystemExit) as contexto:
-                        vpp.chave_de_leitura()
+                        vpp.chave_de_leitura(perguntar=lambda _: "")
                 if valor.strip():
                     self.assertNotIn(valor.strip(), str(contexto.exception.code))
 
@@ -53,12 +58,51 @@ class ConfiguracaoTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"SENTINELA_CHAVE_LEITURA": CHAVE + "\n"}):
             self.assertEqual(vpp.chave_de_leitura(), CHAVE)
 
+    def test_sem_variavel_a_chave_e_pedida_no_terminal(self):
+        with self.sem_variaveis():
+            self.assertEqual(vpp.chave_de_leitura(perguntar=lambda _: CHAVE + "\n"), CHAVE)
+
+    def test_chave_digitada_com_formato_ruim_para_sem_repetir_o_valor(self):
+        digitada = "curta demais"
+        with self.sem_variaveis(), self.assertRaises(SystemExit) as contexto:
+            vpp.chave_de_leitura(perguntar=lambda _: digitada)
+        self.assertNotIn(digitada, str(contexto.exception.code))
+
+    def test_a_chave_digitada_nao_aparece_na_tela(self):
+        # O padrao tem de ser getpass (sem eco); input() mostraria a chave no terminal.
+        self.assertIs(vpp.chave_de_leitura.__defaults__[0], getpass.getpass)
+
+    def test_a_variavel_vence_a_pergunta(self):
+        def nao_deveria_perguntar(_):
+            raise AssertionError("perguntou mesmo com a variavel definida")
+        with mock.patch.dict(os.environ, {"SENTINELA_CHAVE_LEITURA": CHAVE}):
+            self.assertEqual(vpp.chave_de_leitura(perguntar=nao_deveria_perguntar), CHAVE)
+
     def test_endereco_exige_https_e_recusa_aspa(self):
-        for endereco in ("", "http://x.com", "https://x.com/';alert(1);//", "https://x.com/caminho"):
+        for endereco in ("http://x.com", "https://x.com/';alert(1);//", "https://x.com/caminho"):
             with self.subTest(endereco=endereco):
                 with mock.patch.dict(os.environ, {"SENTINELA_URL_PRIVADA": endereco}):
                     with self.assertRaises(SystemExit):
-                        vpp.endereco_da_api()
+                        vpp.endereco_da_api(descobrir=lambda: "")
+
+    def test_sem_variavel_o_endereco_vem_da_aws(self):
+        with self.sem_variaveis():
+            self.assertEqual(vpp.endereco_da_api(descobrir=lambda: API + "/"), API)
+
+    def test_endereco_descoberto_tambem_e_validado(self):
+        with self.sem_variaveis(), self.assertRaises(SystemExit):
+            vpp.endereco_da_api(descobrir=lambda: "http://x.com/';alert(1);//")
+
+    def test_sem_variavel_e_sem_aws_para_com_mensagem_clara(self):
+        with self.sem_variaveis(), self.assertRaises(SystemExit) as contexto:
+            vpp.endereco_da_api(descobrir=lambda: "")
+        self.assertIn("SENTINELA_URL_PRIVADA", str(contexto.exception.code))
+
+    def test_a_variavel_vence_a_descoberta(self):
+        def nao_deveria_descobrir():
+            raise AssertionError("consultou a AWS mesmo com a variavel definida")
+        with mock.patch.dict(os.environ, {"SENTINELA_URL_PRIVADA": API}):
+            self.assertEqual(vpp.endereco_da_api(descobrir=nao_deveria_descobrir), API)
 
     def test_a_pagina_passa_a_apontar_para_o_proxy_e_o_endereco_real_nao_entra_nela(self):
         with tempfile.TemporaryDirectory() as pasta:
