@@ -17,6 +17,14 @@
 const API = 'http://localhost:8080';
 const INTERVALO_DE_ATUALIZACAO_MS = 30000;
 
+// A pagina so se atualiza sozinha enquanto alguem esta olhando para ela. Cada
+// atualizacao faz ~7 chamadas a API (que e uma Lambda), e o plano gratuito da
+// AWS tem 1 milhao de chamadas por mes: uma unica aba esquecida aberta gastaria
+// de 300 mil a 600 mil. Entao a atualizacao para quando a aba vai para segundo
+// plano e quando ninguem mexe na pagina por este tempo; qualquer movimento
+// retoma na hora.
+const INATIVIDADE_MAXIMA_MS = 10 * 60 * 1000;
+
 const painel = document.getElementById('painel');
 const aviso = document.getElementById('aviso');
 const atualizacao = document.getElementById('atualizacao');
@@ -289,6 +297,74 @@ function esconderAviso() {
   aviso.classList.add('oculto');
 }
 
+let temporizador = null;
+let emAndamento = false;
+let ultimaAtividade = Date.now();
+
+function deveAtualizar() {
+  return !document.hidden && Date.now() - ultimaAtividade < INATIVIDADE_MAXIMA_MS;
+}
+
+// Um ciclo: atualiza e so entao marca o proximo. setTimeout encadeado, e nao
+// setInterval, para que uma API lenta nunca acumule chamadas em cima de
+// chamadas ainda em andamento.
+async function ciclo() {
+  temporizador = null;
+  if (emAndamento) {
+    return;
+  }
+  if (!deveAtualizar()) {
+    mostrarPausa();
+    return;
+  }
+  emAndamento = true;
+  try {
+    await carregar();
+  } finally {
+    emAndamento = false;
+  }
+  agendar();
+}
+
+function agendar() {
+  if (temporizador !== null) {
+    return;
+  }
+  if (!deveAtualizar()) {
+    mostrarPausa();
+    return;
+  }
+  temporizador = setTimeout(ciclo, INTERVALO_DE_ATUALIZACAO_MS);
+}
+
+function mostrarPausa() {
+  // Aba escondida: ninguem esta lendo, nao ha o que dizer.
+  if (!document.hidden) {
+    atualizacao.textContent = 'atualizacao pausada por inatividade - mexa na pagina para retomar';
+  }
+}
+
+// Qualquer sinal de que ha gente ai. Se a atualizacao estava pausada, volta na
+// hora (e ja busca dados novos); se ja esta rodando, so renova o relogio.
+function registrarAtividade() {
+  ultimaAtividade = Date.now();
+  if (temporizador === null && !emAndamento) {
+    ciclo();
+  }
+}
+
+for (const nome of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart']) {
+  document.addEventListener(nome, registrarAtividade, { passive: true });
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    clearTimeout(temporizador);
+    temporizador = null;
+  } else {
+    registrarAtividade();
+  }
+});
+
 painel.append(elemento('p', 'esqueleto', 'Buscando sistemas...'));
-carregar();
-setInterval(carregar, INTERVALO_DE_ATUALIZACAO_MS);
+ciclo();

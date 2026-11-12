@@ -110,6 +110,12 @@ jobs:
       - name: Preparar os recursos estaticos
         run: python3 infra/preparar_pagina.py
 
+      # O painel chama a API sozinho, e cada chamada e uma invocacao de Lambda
+      # num plano gratuito com teto. Este teste garante que ele para quando a
+      # aba esta escondida ou ninguem mexe nela. O Node ja vem no runner.
+      - name: Testar quando o painel chama a API
+        run: node --test web/painel.test.mjs
+
       - name: Rodar os testes
         working-directory: pagina
         run: ./mvnw -B --no-transfer-progress verify
