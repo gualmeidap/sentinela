@@ -82,6 +82,33 @@ def chave_do_jar(agora):
     return f"pagina/sentinela-pagina-{agora:%Y%m%d-%H%M%S}.jar"
 
 
+def implantar(executar, pilha, comando):
+    """Roda o deploy; limpa antes uma pilha que ficou pela metade e explica se falhar.
+
+    Uma pilha que falha ao ser CRIADA fica em ROLLBACK_COMPLETE, vazia e inutil, e a
+    AWS recusa qualquer atualizacao nela: precisa ser removida antes de tentar de
+    novo. E o "Failed to create/update the stack" do deploy nao diz o motivo; o
+    motivo esta nos eventos da pilha."""
+    pela_metade = executar(["aws", "cloudformation", "list-stacks", "--region", REGIAO,
+                            "--stack-status-filter", "ROLLBACK_COMPLETE",
+                            "--query", f"StackSummaries[?StackName=='{pilha}'].StackName",
+                            "--output", "text"]).strip()
+    if pela_metade:
+        print(f"a pilha {pilha} ficou de uma tentativa que falhou (vazia); removendo antes de tentar de novo...")
+        executar(["aws", "cloudformation", "delete-stack", "--stack-name", pilha, "--region", REGIAO])
+        executar(["aws", "cloudformation", "wait", "stack-delete-complete",
+                  "--stack-name", pilha, "--region", REGIAO])
+    try:
+        executar(comando)
+    except SystemExit:
+        motivo = executar(["aws", "cloudformation", "describe-stack-events", "--stack-name", pilha,
+                           "--region", REGIAO, "--query",
+                           "StackEvents[?contains(ResourceStatus,'FAILED')].ResourceStatusReason | [0]",
+                           "--output", "text"])
+        print("motivo da falha: " + limpar(motivo.strip()))
+        raise
+
+
 def publicar_pagina(executar, baixar, agora, esperar=time.sleep, maven=None,
                     preparar=preparar_pagina.preparar, montado=None):
     conta = executar(["aws", "sts", "get-caller-identity", "--query", "Account", "--output", "text"]).strip()
@@ -107,7 +134,7 @@ def publicar_pagina(executar, baixar, agora, esperar=time.sleep, maven=None,
     executar(["aws", "s3", "cp", str(jar), f"s3://{bucket}/{chave}", "--region", REGIAO, "--only-show-errors"])
 
     print("4/4 atualizando a pagina na AWS...")
-    executar(["aws", "cloudformation", "deploy",
+    implantar(executar, PILHA_PAGINA, ["aws", "cloudformation", "deploy",
               "--template-file", str(AQUI / "pagina.yaml"),
               "--stack-name", PILHA_PAGINA, "--region", REGIAO,
               "--capabilities", "CAPABILITY_NAMED_IAM", "--no-fail-on-empty-changeset",
@@ -138,7 +165,7 @@ def publicar_disjuntor(executar, email):
     if not EMAIL.match(email or ""):
         sys.exit("defina EMAIL_DE_AVISO com o e-mail que recebe o aviso do disjuntor")
     print("criando ou atualizando o disjuntor...")
-    executar(["aws", "cloudformation", "deploy",
+    implantar(executar, PILHA_DISJUNTOR, ["aws", "cloudformation", "deploy",
               "--template-file", str(AQUI / "disjuntor.yaml"),
               "--stack-name", PILHA_DISJUNTOR, "--region", REGIAO,
               "--capabilities", "CAPABILITY_NAMED_IAM", "--no-fail-on-empty-changeset",

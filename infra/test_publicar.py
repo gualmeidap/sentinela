@@ -20,11 +20,20 @@ PAGINA = "https://xxxxx.lambda-url.us-east-1.on.aws/"
 
 
 class ExecutorFalso:
-    def __init__(self):
+    def __init__(self, pela_metade=None, falha_no_deploy=False, motivo=""):
         self.comandos = []
+        self.pela_metade = pela_metade       # nome de uma pilha em ROLLBACK_COMPLETE
+        self.falha_no_deploy = falha_no_deploy
+        self.motivo = motivo
 
     def __call__(self, comando, cwd=None):
         self.comandos.append(comando)
+        if comando[:3] == ["aws", "cloudformation", "list-stacks"]:
+            return (self.pela_metade or "") + "\n"
+        if comando[:3] == ["aws", "cloudformation", "describe-stack-events"]:
+            return self.motivo + "\n"
+        if comando[:3] == ["aws", "cloudformation", "deploy"] and self.falha_no_deploy:
+            raise SystemExit("falhou: aws cloudformation deploy ...")
         if comando[:3] == ["aws", "sts", "get-caller-identity"]:
             return CONTA + "\n"
         if comando[:3] == ["aws", "cloudformation", "describe-stacks"]:
@@ -104,6 +113,32 @@ class DisjuntorTest(unittest.TestCase):
         (deploy,) = executar.com("aws", "cloudformation", "deploy")
         self.assertIn(publicar.PILHA_DISJUNTOR, deploy)
         self.assertIn("EmailDeAviso=alguem@exemplo.com", deploy)
+
+
+class ImplantarTest(unittest.TestCase):
+    COMANDO = ["aws", "cloudformation", "deploy", "--stack-name", "pilha-x"]
+
+    def test_remove_antes_a_pilha_que_ficou_pela_metade(self):
+        executar = ExecutorFalso(pela_metade="pilha-x")
+        with contextlib.redirect_stdout(io.StringIO()):
+            publicar.implantar(executar, "pilha-x", self.COMANDO)
+        verbos = [c[2] for c in executar.comandos if c[1] == "cloudformation"]
+        self.assertEqual(verbos, ["list-stacks", "delete-stack", "wait", "deploy"])
+
+    def test_pilha_em_estado_normal_nao_e_removida(self):
+        executar = ExecutorFalso()
+        publicar.implantar(executar, "pilha-x", self.COMANDO)
+        self.assertEqual(executar.com("aws", "cloudformation", "delete-stack"), [])
+        self.assertEqual(len(executar.com("aws", "cloudformation", "deploy")), 1)
+
+    def test_se_falhar_mostra_o_motivo_sem_numero_de_conta_e_segue_falhando(self):
+        executar = ExecutorFalso(falha_no_deploy=True,
+                                 motivo=f"User: arn:aws:iam::{CONTA}:user/x nao tem permissao")
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida), self.assertRaises(SystemExit):
+            publicar.implantar(executar, "pilha-x", self.COMANDO)
+        self.assertIn("nao tem permissao", saida.getvalue())
+        self.assertNotIn(CONTA, saida.getvalue())
 
 
 class LimparTest(unittest.TestCase):
