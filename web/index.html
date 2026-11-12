@@ -17,6 +17,19 @@
 
   <div class="aviso oculto" id="aviso" role="alert"></div>
 
+  <section class="chave oculto" id="tela-de-chave" aria-labelledby="titulo-chave">
+    <h2 id="titulo-chave">Este painel pede a chave de leitura</h2>
+    <form id="formulario-chave" autocomplete="on">
+      <label for="campo-chave">Chave de leitura</label>
+      <div class="chave-linha">
+        <input id="campo-chave" type="password" name="chave-de-leitura"
+               autocomplete="current-password" spellcheck="false" required>
+        <button type="submit">Entrar</button>
+      </div>
+    </form>
+    <p class="chave-erro" id="mensagem-chave" role="alert"></p>
+  </section>
+
   <main class="painel" id="painel"></main>
 
   <footer class="rodape">

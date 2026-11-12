@@ -28,9 +28,31 @@ const INATIVIDADE_MAXIMA_MS = 10 * 60 * 1000;
 const painel = document.getElementById('painel');
 const aviso = document.getElementById('aviso');
 const atualizacao = document.getElementById('atualizacao');
+const telaDeChave = document.getElementById('tela-de-chave');
+const formularioChave = document.getElementById('formulario-chave');
+const campoChave = document.getElementById('campo-chave');
+const mensagemChave = document.getElementById('mensagem-chave');
+
+// A chave de leitura so existe na memoria desta aba: nunca vai para o HTML, para
+// localStorage nem para a URL. Some ao fechar a aba.
+let chaveDeLeitura = null;
+// Enquanto a tela de chave esta aberta, a pagina nao consulta a API: sem isso, cada
+// 30 s seriam chamadas recusadas, e cada uma e cobrada.
+let aguardandoChave = false;
+
+class ChaveNecessaria extends Error {
+  constructor(enviada) {
+    super('chave de leitura');
+    this.enviada = enviada;
+  }
+}
 
 async function buscarJson(caminho) {
-  const resposta = await fetch(API + caminho);
+  const cabecalhos = chaveDeLeitura ? { 'X-Chave-Leitura': chaveDeLeitura } : {};
+  const resposta = await fetch(API + caminho, { headers: cabecalhos });
+  if (resposta.status === 401) {
+    throw new ChaveNecessaria(chaveDeLeitura !== null);
+  }
   if (!resposta.ok) {
     throw new Error('a API respondeu ' + resposta.status + ' em ' + caminho);
   }
@@ -54,6 +76,10 @@ async function carregar() {
     esconderAviso();
     atualizacao.textContent = 'atualizado as ' + hora(new Date());
   } catch (erro) {
+    if (erro instanceof ChaveNecessaria) {
+      pedirChave(erro.enviada);
+      return;
+    }
     mostrarAviso(erro.message);
   }
 }
@@ -302,7 +328,7 @@ let emAndamento = false;
 let ultimaAtividade = Date.now();
 
 function deveAtualizar() {
-  return !document.hidden && Date.now() - ultimaAtividade < INATIVIDADE_MAXIMA_MS;
+  return !document.hidden && !aguardandoChave && Date.now() - ultimaAtividade < INATIVIDADE_MAXIMA_MS;
 }
 
 // Um ciclo: atualiza e so entao marca o proximo. setTimeout encadeado, e nao
@@ -338,6 +364,10 @@ function agendar() {
 }
 
 function mostrarPausa() {
+  if (aguardandoChave) {
+    atualizacao.textContent = 'aguardando a chave de leitura';
+    return;
+  }
   // Aba escondida: ninguem esta lendo, nao ha o que dizer.
   if (!document.hidden) {
     atualizacao.textContent = 'atualizacao pausada por inatividade - mexa na pagina para retomar';
@@ -364,6 +394,29 @@ document.addEventListener('visibilitychange', () => {
   } else {
     registrarAtividade();
   }
+});
+
+function pedirChave(erradaAntes) {
+  chaveDeLeitura = null;
+  aguardandoChave = true;
+  mensagemChave.textContent = erradaAntes ? 'Chave nao confere. Tente de novo.' : '';
+  telaDeChave.classList.remove('oculto');
+  campoChave.focus();
+  mostrarPausa();
+}
+
+formularioChave.addEventListener('submit', (evento) => {
+  evento.preventDefault();
+  const digitada = campoChave.value.trim();
+  campoChave.value = '';   // o campo nao guarda a chave depois do envio
+  if (!digitada) {
+    return;
+  }
+  chaveDeLeitura = digitada;
+  aguardandoChave = false;
+  mensagemChave.textContent = '';
+  telaDeChave.classList.add('oculto');
+  registrarAtividade();
 });
 
 painel.append(elemento('p', 'esqueleto', 'Buscando sistemas...'));
