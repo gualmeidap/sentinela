@@ -1,0 +1,90 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Sentinela - alarmes de volume da instancia privada. SO AVISAM por e-mail. Nao
+  desligam nada.
+
+# POR QUE SO AVISA
+#
+# O disjuntor da instancia publica desliga a API, e isso e certo para uma demo. Na
+# privada, a API recebe eventos de sistemas reais: desliga-la faria esses eventos
+# se perderem. Entao aqui o limite serve para voce SABER que algo esta fora do
+# comum (alguem testando chaves no link, um sistema em loop) e decidir na hora.
+#
+# Os limites sao bem acima do normal: o Mantis faz ~25 chamadas por hora, e um
+# painel aberto em uso faz ~140 em 10 minutos.
+
+Parameters:
+  Ambiente:
+    Type: String
+    Default: privado
+    AllowedValues: [privado]
+
+  EmailDeAviso:
+    Type: String
+    AllowedPattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+    Description: >
+      Para onde vai o aviso. Sem valor padrao no repositorio. A AWS manda uma
+      mensagem para confirmar: sem confirmar, o aviso nao chega.
+
+  LimiteDaApiPorCincoMinutos:
+    Type: Number
+    Default: 600
+
+  LimiteDaApiPorHora:
+    Type: Number
+    Default: 1500
+
+Resources:
+  TopicoDeAvisos:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "sentinela-${Ambiente}-avisos"
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref EmailDeAviso
+      Tags:
+        - Key: projeto
+          Value: sentinela
+
+  AlarmeApiRajada:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "sentinela-${Ambiente}-api-rajada"
+      AlarmDescription: A API privada recebeu muitas chamadas em 5 minutos. Veja se e voce ou alguem testando o link.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub "sentinela-${Ambiente}-api"
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref LimiteDaApiPorCincoMinutos
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref TopicoDeAvisos
+
+  AlarmeApiSustentado:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "sentinela-${Ambiente}-api-sustentado"
+      AlarmDescription: A API privada passou do volume por hora esperado. Confira o que esta chamando.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub "sentinela-${Ambiente}-api"
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: !Ref LimiteDaApiPorHora
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref TopicoDeAvisos
+
+Outputs:
+  TopicoDeAvisos:
+    Description: Topico que recebe os avisos da instancia privada.
+    Value: !Ref TopicoDeAvisos
