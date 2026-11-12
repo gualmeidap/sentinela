@@ -23,6 +23,23 @@ primeiro recurso:
 
 Isso é feito por você, no console. Não faz parte destes arquivos.
 
+## Publicar a instância pública sem digitar nada
+
+```bash
+python infra/publicar.py pagina       # monta, empacota, envia, atualiza e confere
+EMAIL_DE_AVISO=<seu-email> python infra/publicar.py disjuntor
+```
+
+O `publicar.py` descobre sozinho o que antes era digitado: o número da conta
+(que entra no nome do bucket), o endereço da API (que vai embutido no
+`painel.js`) e o nome do arquivo novo no bucket. **Não há segredo nisso:** a
+"chave" do deploy (`ChaveDoCodigo`) é só o *nome* do arquivo no bucket, com data
+e hora, porque o CloudFormation só troca o código da Lambda quando esse nome
+muda. Nenhuma chave de API, de leitura ou de aplicação passa por ali. No fim, ele
+baixa o `painel.js` que está no ar e compara com o que acabou de montar, porque
+"o deploy terminou" não prova que a página mudou. Só a instância pública, de
+propósito: a privada tem chaves e um perfil próprios.
+
 ## O que cada pilha cria
 
 | Arquivo | Cria | Por que separado |
