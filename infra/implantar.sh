@@ -80,6 +80,8 @@ echo "    4. criar a Lambda do coletor, papel IAM e o agendamento de 5 em 5 minu
 echo "    5. criar a Lambda da API, papel IAM e o endereco publico (Function URL)"
 echo "    6. montar a pagina ja apontando pra API publicada, e publica-la tambem"
 echo "    7. atualizar o CORS da API para aceitar chamadas vindas da pagina"
+echo "    8. so no ambiente publico: criar o disjuntor, que desliga a API e a pagina"
+echo "       se o volume de chamadas disparar (ver infra/disjuntor.yaml)"
 echo
 echo "  Custo esperado: US\$ 0/mes. Ver infra/README.md para as contas."
 
@@ -229,6 +231,32 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+titulo "8. O disjuntor: desliga a API e a pagina se o volume disparar"
+
+# O link publico nao tem login, e a AWS cobra em vez de parar quando o plano
+# gratuito acaba. O disjuntor e o "pare": alarmes contam as chamadas e, passando
+# do limite, uma Lambda poe as duas funcoes publicas em concorrencia 0.
+if [ "${AMBIENTE}" != "publico" ]; then
+  echo "  pulado: o disjuntor e so da instancia publica. Na privada, desligar a API"
+  echo "  faria os eventos dos sistemas reais serem perdidos."
+else
+  # O e-mail nunca fica em arquivo versionado: vem do ambiente ou e digitado.
+  if [ -z "${EMAIL_DE_AVISO:-}" ]; then
+    read -r -p "  e-mail para o aviso quando o disjuntor desarmar: " EMAIL_DE_AVISO
+  fi
+  echo "  Depois do deploy a AWS manda uma mensagem a esse e-mail: confirme nela."
+
+  confirmar aws cloudformation deploy \
+    --template-file "${RAIZ}/infra/disjuntor.yaml" \
+    --stack-name "sentinela-${AMBIENTE}-disjuntor" \
+    --region "${REGIAO}" \
+    --capabilities CAPABILITY_NAMED_IAM \
+    --parameter-overrides \
+    "Ambiente=${AMBIENTE}" \
+    "EmailDeAviso=${EMAIL_DE_AVISO}" || true
+fi
+
+# ---------------------------------------------------------------------------
 titulo "Pronto"
 
 cat <<FIM
@@ -255,8 +283,15 @@ cat <<FIM
 
     aws dynamodb scan --table-name sentinela-${AMBIENTE}-verificacoes --max-items 5
 
+  SE O DISJUNTOR DESARMAR (a API e a pagina passam a responder 429), depois de
+  descobrir o que causou o volume, para religar:
+
+    aws lambda delete-function-concurrency --function-name sentinela-${AMBIENTE}-api
+    aws lambda delete-function-concurrency --function-name sentinela-${AMBIENTE}-pagina
+
   REMOVER TUDO (na ordem, coletor/api/pagina dependem das tabelas):
 
+    aws cloudformation delete-stack --stack-name sentinela-${AMBIENTE}-disjuntor
     aws cloudformation delete-stack --stack-name ${PILHA_PAGINA}
     aws cloudformation delete-stack --stack-name ${PILHA_API}
     aws cloudformation delete-stack --stack-name ${PILHA_COLETOR}

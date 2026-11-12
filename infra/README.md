@@ -31,6 +31,7 @@ Isso é feito por você, no console. Não faz parte destes arquivos.
 | `coletor.yaml` | Lambda, papel IAM, grupo de log e o agendamento de 5 em 5 min | Pode ser derrubado e recriado sem perder histórico |
 | `api.yaml` | Lambda da API, papel IAM, grupo de log e o endereço público (Function URL) | Mesmo motivo: reimplantar a API não deve apagar dado nenhum |
 | `pagina.yaml` | Lambda da página, papel IAM, grupo de log e outro endereço público | Não depende de tabela nenhuma — só serve arquivo |
+| `disjuntor.yaml` | Quatro alarmes do CloudWatch, um tópico SNS (e-mail) e uma Lambda que desliga a API e a página | Só a instância pública; pode ser removida sem afetar nada (ver "O disjuntor") |
 
 As pilhas de coletor e API **dependem** da de tabelas: importam os nomes e
 ARNs de lá. A página não depende de nenhuma outra pilha diretamente — ela só
@@ -105,6 +106,9 @@ Com 3 alvos verificados a cada 5 minutos e uso ocasional do painel:
 | EventBridge — regra agendada | 8.640 disparos | ilimitado | US$ 0 |
 | CloudWatch Logs | poucos MB | 5 GB | US$ 0 |
 | S3 — jars/zips do deploy | ~30 MB | 5 GB (12 meses) | ~US$ 0 |
+| CloudWatch — alarmes do disjuntor | 4 | 10 alarmes | US$ 0 |
+| SNS — e-mail do disjuntor | só quando desarma | 1.000 notificações | US$ 0 |
+| Lambda (disjuntor) | só quando desarma | 1.000.000 | US$ 0 |
 
 **Total esperado: US$ 0/mês, para sempre** — nada aqui depende da idade da
 conta. O uso fica uma ou duas ordens de grandeza abaixo de cada limite.
@@ -122,11 +126,92 @@ Coisas que mudariam essa conta:
 - **Muitos alvos no coletor.** A capacidade de escrita provisionada é 5/s por
   tabela. Cada alvo é uma escrita a cada 5 minutos; caberiam centenas antes de
   apertar.
-- **Painel deixado aberto o tempo todo, em muitas abas.** `painel.js` atualiza
-  a cada 30s; cada ciclo dispara 7 requisições (sistemas + disponibilidade +
-  eventos, por sistema). Uso ocasional não chega perto do limite; várias abas
-  abertas 24h/dia, somadas, poderiam se aproximar dele — ainda assim de graça,
-  só vale saber que existe um teto.
+- **Painel deixado aberto.** `painel.js` atualiza a cada 30s; cada ciclo
+  dispara 7 requisições (sistemas + disponibilidade + eventos, por sistema).
+  Uma aba esquecida aberta o mês inteiro gastaria de 300 mil a 600 mil das
+  1.000.000 gratuitas, então duas ou três já estourariam. Por isso a página
+  **para de se atualizar quando a aba vai para segundo plano e quando ninguém
+  mexe nela por 10 minutos**, e qualquer movimento a retoma na hora
+  (`web/painel.test.mjs`). O pior caso por aba esquecida fica em ~150
+  chamadas, e não em centenas de milhares. Isso vale também para quem abre o
+  painel privado pelo `ver_painel_privado.py`, que serve a mesma página.
+
+## O disjuntor
+
+O link da demonstração é público e sem login, e a AWS **não para** de atender
+quando o plano gratuito acaba: ela cobra. Não existe "pare no limite" na AWS;
+existem alarmes e a possibilidade de um programa reagir a eles. O
+`disjuntor.yaml` liga os dois:
+
+```
+CloudWatch conta as chamadas → alarme dispara → tópico SNS
+      ├─→ e-mail para você
+      └─→ Lambda "disjuntor": põe a concorrência reservada da API e da página em 0
+```
+
+Concorrência reservada 0 é o botão de desligar da Lambda: toda chamada nova
+recebe erro 429 na hora e **não é cobrada**, porque nem chega a executar. Os
+dados no DynamoDB não são tocados.
+
+Há dois alarmes por função, porque há dois jeitos de estourar:
+
+| Alarme | Dispara quando | Protege contra |
+|---|---|---|
+| rajada | API > 600 chamadas em 5 min (≈ 8 pessoas olhando ao mesmo tempo) ou página > 300 | alguém martelando o link |
+| sustentado | API > 1.500 chamadas em 1 hora (1 milhão ÷ 720 horas) ou página > 600 | abas abertas hora após hora |
+
+Os limites são parâmetros do template. **O teto da conta ajuda, mas não
+basta:** esta conta só roda 10 execuções simultâneas (confirmado com
+`aws lambda get-account-settings`), o que limita o estrago de um pico, mas não
+impede um gasto pequeno e constante. Um teto positivo por função ("no máximo 2
+simultâneas") não foi usado porque a AWS exige uma folga mínima de execuções
+sem reserva, e com um teto de 10 a conta quase não tem folga; reservar 0 não a
+reduz, e é o que o disjuntor faz.
+
+Para subir (o e-mail é digitado na hora, nunca fica no repositório):
+
+```bash
+aws cloudformation deploy --template-file infra/disjuntor.yaml \
+  --stack-name sentinela-publico-disjuntor --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides Ambiente=publico EmailDeAviso=<seu-email>
+```
+
+A AWS manda uma mensagem pedindo para confirmar o e-mail; sem confirmar, o
+aviso não chega (o disjuntor desarma do mesmo jeito).
+
+### Testar de ponta a ponta
+
+Um disjuntor que nunca foi desarmado é uma promessa, não uma garantia. Depois
+de subir a pilha (e de confirmar o e-mail), force o alarme sem precisar de
+tráfego nenhum:
+
+```bash
+aws cloudwatch set-alarm-state --alarm-name sentinela-publico-api-rajada \
+  --state-value ALARM --state-reason "teste do disjuntor"
+```
+
+Em alguns segundos: o e-mail chega, `aws lambda get-function-concurrency
+--function-name sentinela-publico-pagina` mostra `0` e o link devolve
+`Rate Exceeded`. Aí religue (abaixo). Se o `0` não aparecer, olhe
+`aws logs tail /aws/lambda/sentinela-publico-disjuntor`.
+
+### Religar a demonstração
+
+Desarmado, o link devolve `Rate Exceeded` (429). Descubra primeiro o que causou
+o volume (`aws logs tail /aws/lambda/sentinela-publico-api`), e então:
+
+```bash
+aws lambda delete-function-concurrency --function-name sentinela-publico-api
+aws lambda delete-function-concurrency --function-name sentinela-publico-pagina
+```
+
+Para conferir se está ligado ou desligado, `aws lambda get-function-concurrency`
+com o mesmo nome: devolve `{}` se está ligado e `ReservedConcurrentExecutions: 0`
+se está desligado.
+
+**Fora do escopo, de propósito:** a instância privada. Lá a API recebe eventos
+de sistemas reais, e desligá-la faria esses eventos serem perdidos. O endereço
+dela é secreto e exige chave, o que já a protege de quem não o conhece.
 - **Retenção de log.** Fixada em 7 dias nos dois templates. Se a Lambda criar o
   grupo sozinha, a retenção é *infinita* e o armazenamento cresce para sempre.
 
