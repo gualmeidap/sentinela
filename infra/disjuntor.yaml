@@ -34,7 +34,7 @@ Description: >
 # privada isto NAO deve ser ligado sem pensar: la a API recebe eventos de
 # sistemas reais, e desliga-la faria esses eventos serem perdidos.
 #
-# CUSTO. CloudWatch: os 10 primeiros alarmes sao gratis (aqui sao 4). SNS: as
+# CUSTO. CloudWatch: os 10 primeiros alarmes sao gratis (aqui sao 5). SNS: as
 # primeiras 1.000 notificacoes por e-mail por mes sao gratis. A Lambda do
 # disjuntor so roda quando um alarme dispara.
 
@@ -118,6 +118,16 @@ Resources:
                 Resource:
                   - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:sentinela-${Ambiente}-api"
                   - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:sentinela-${Ambiente}-pagina"
+        # Avisar por e-mail que desligou. O ARN e montado pelo NOME do topico, e nao
+        # com !Ref: o topico depende da funcao (e a assina), a funcao depende deste
+        # papel, e um !Ref de volta fecharia um ciclo que o CloudFormation recusa.
+        - PolicyName: avisar-que-desligou
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:sentinela-${Ambiente}-disjuntor"
       Tags:
         - Key: projeto
           Value: sentinela
@@ -138,6 +148,11 @@ Resources:
       Environment:
         Variables:
           FUNCOES: !Sub "sentinela-${Ambiente}-api,sentinela-${Ambiente}-pagina"
+          # So estes alarmes desligam. Os outros (o de falha do proprio disjuntor) so
+          # avisam por e-mail; sem esta lista, um alarme qualquer ligado ao topico
+          # desligaria a demonstracao.
+          ALARMES: !Sub "sentinela-${Ambiente}-api-rajada,sentinela-${Ambiente}-api-sustentado,sentinela-${Ambiente}-pagina-rajada,sentinela-${Ambiente}-pagina-sustentado"
+          TOPICO: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:sentinela-${Ambiente}-disjuntor"
       Code:
         # Codigo dentro do template: sao poucas linhas, e assim a pilha sobe com
         # um comando so, sem jar nem zip no bucket. infra/test_disjuntor.py
@@ -149,24 +164,47 @@ Resources:
           import boto3
 
           lambda_ = boto3.client("lambda")
+          sns = boto3.client("sns")
 
 
           def handler(evento, contexto):
               funcoes = [f for f in os.environ["FUNCOES"].split(",") if f]
+              alarmes_de_volume = set(os.environ["ALARMES"].split(","))
               for registro in evento.get("Records", []):
                   try:
                       alarme = json.loads(registro["Sns"]["Message"])
                   except (KeyError, ValueError):
                       continue
-                  # So o disparo interessa; a volta ao normal nao religa nada.
-                  if alarme.get("NewStateValue") != "ALARM":
+                  # So o disparo de um alarme de volume desliga. A volta ao normal, o
+                  # alarme de falha do proprio disjuntor e os avisos que ele mesmo
+                  # publica neste topico passam por aqui sem fazer nada.
+                  if (not isinstance(alarme, dict)
+                          or alarme.get("NewStateValue") != "ALARM"
+                          or alarme.get("AlarmName") not in alarmes_de_volume):
                       continue
                   for funcao in funcoes:
                       lambda_.put_function_concurrency(
                           FunctionName=funcao, ReservedConcurrentExecutions=0)
                   print(json.dumps({"disjuntor": "desarmado",
-                                    "alarme": alarme.get("AlarmName"),
+                                    "alarme": alarme["AlarmName"],
                                     "funcoes": funcoes}))
+                  avisar(alarme["AlarmName"], funcoes)
+
+
+          def avisar(alarme, funcoes):
+              # Depois de desligar, e nunca antes: se o aviso falhar, o corte ja valeu.
+              religar = "\n".join(
+                  "aws lambda delete-function-concurrency --function-name " + f for f in funcoes)
+              try:
+                  sns.publish(
+                      TopicArn=os.environ["TOPICO"],
+                      Subject="Sentinela: demonstracao DESLIGADA pelo disjuntor",
+                      Message=("O alarme " + alarme + " disparou e a API e a pagina publicas foram "
+                               "desligadas para nao gerar custo. O link responde 'Rate Exceeded' "
+                               "ate ser religado. Nada foi apagado.\n\nPara religar, depois de "
+                               "descobrir o que causou o volume:\n" + religar))
+              except Exception as erro:  # noqa: BLE001 - o corte ja aconteceu
+                  print(json.dumps({"aviso_falhou": type(erro).__name__}))
       Tags:
         - Key: projeto
           Value: sentinela
@@ -263,6 +301,28 @@ Resources:
       Period: 3600
       EvaluationPeriods: 1
       Threshold: !Ref LimiteDaPaginaPorHora
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref TopicoDoDisjuntor
+
+  # Se o proprio disjuntor falhar (permissao, erro de codigo), ninguem seria
+  # avisado de que a protecao nao funcionou. Este alarme so manda e-mail: o nome
+  # dele nao esta em ALARMES, entao nao desliga nada.
+  AlarmeDeFalhaDoDisjuntor:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "sentinela-${Ambiente}-disjuntor-falhou"
+      AlarmDescription: O disjuntor deu erro ao tentar desligar a API e a pagina. Avise e investigue.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub "sentinela-${Ambiente}-disjuntor"
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
       AlarmActions:

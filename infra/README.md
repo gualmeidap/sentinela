@@ -48,7 +48,7 @@ propósito: a privada tem chaves e um perfil próprios.
 | `coletor.yaml` | Lambda, papel IAM, grupo de log e o agendamento de 5 em 5 min | Pode ser derrubado e recriado sem perder histórico |
 | `api.yaml` | Lambda da API, papel IAM, grupo de log e o endereço público (Function URL) | Mesmo motivo: reimplantar a API não deve apagar dado nenhum |
 | `pagina.yaml` | Lambda da página, papel IAM, grupo de log e outro endereço público | Não depende de tabela nenhuma — só serve arquivo |
-| `disjuntor.yaml` | Quatro alarmes do CloudWatch, um tópico SNS (e-mail) e uma Lambda que desliga a API e a página | Só a instância pública; pode ser removida sem afetar nada (ver "O disjuntor") |
+| `disjuntor.yaml` | Cinco alarmes do CloudWatch, um tópico SNS (e-mail) e uma Lambda que desliga a API e a página | Só a instância pública; pode ser removida sem afetar nada (ver "O disjuntor") |
 
 As pilhas de coletor e API **dependem** da de tabelas: importam os nomes e
 ARNs de lá. A página não depende de nenhuma outra pilha diretamente — ela só
@@ -123,7 +123,7 @@ Com 3 alvos verificados a cada 5 minutos e uso ocasional do painel:
 | EventBridge — regra agendada | 8.640 disparos | ilimitado | US$ 0 |
 | CloudWatch Logs | poucos MB | 5 GB | US$ 0 |
 | S3 — jars/zips do deploy | ~30 MB | 5 GB (12 meses) | ~US$ 0 |
-| CloudWatch — alarmes do disjuntor | 4 | 10 alarmes | US$ 0 |
+| CloudWatch — alarmes do disjuntor | 5 | 10 alarmes | US$ 0 |
 | SNS — e-mail do disjuntor | só quando desarma | 1.000 notificações | US$ 0 |
 | Lambda (disjuntor) | só quando desarma | 1.000.000 | US$ 0 |
 
@@ -170,7 +170,19 @@ Concorrência reservada 0 é o botão de desligar da Lambda: toda chamada nova
 recebe erro 429 na hora e **não é cobrada**, porque nem chega a executar. Os
 dados no DynamoDB não são tocados.
 
-Há dois alarmes por função, porque há dois jeitos de estourar:
+**Os e-mails que chegam**, todos para o endereço informado no deploy:
+
+| Quando | Assunto | O que significa |
+|---|---|---|
+| Um alarme de volume dispara | `ALARM: "sentinela-publico-api-rajada"...` | A AWS avisa que o limite foi passado (texto padrão do CloudWatch) |
+| Logo depois do corte | `Sentinela: demonstracao DESLIGADA pelo disjuntor` | O disjuntor **confirma que desligou** e traz os dois comandos para religar |
+| O próprio disjuntor dá erro | `ALARM: "sentinela-publico-disjuntor-falhou"...` | A proteção falhou (permissão, erro de código): o volume pode estar passando sem corte, investigue |
+
+Só os quatro alarmes de volume desligam (lista `ALARMES` da função). O de falha
+do disjuntor só avisa, e os avisos que o disjuntor publica no próprio tópico
+passam por ele sem efeito (há teste para cada um).
+
+Há dois alarmes de volume por função, porque há dois jeitos de estourar:
 
 | Alarme | Dispara quando | Protege contra |
 |---|---|---|
