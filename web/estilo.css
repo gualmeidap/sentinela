@@ -50,7 +50,7 @@ body {
 .painel,
 .rodape,
 .aviso {
-  max-width: 60rem;
+  max-width: 80rem;
   margin-inline: auto;
 }
 
@@ -94,30 +94,39 @@ body {
 
 .oculto { display: none; }
 
+/*
+ * Um cartao ao lado do outro, quantos couberem. align-items: start impede que
+ * abrir a lista de um cartao estique os vizinhos.
+ */
 .painel {
   display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr));
+  align-items: start;
   gap: 1rem;
 }
 
 .cartao {
-  padding: 1.1rem 1.25rem 1.25rem;
+  min-width: 0;
+  padding: 1.1rem 1.15rem;
   border: 1px solid var(--borda);
   border-radius: 12px;
   background: var(--superficie);
 }
 
+/* Sistema caido salta aos olhos sem precisar procurar a bolinha. */
+.cartao.fora-do-ar { border-color: var(--indisponivel); }
+
 .cartao-topo {
   display: flex;
   align-items: flex-start;
-  gap: 0.75rem;
-  margin-bottom: 1rem;
+  gap: 0.65rem;
 }
 
 .indicador {
   flex: none;
-  width: 12px;
-  height: 12px;
-  margin-top: 0.42rem;
+  width: 10px;
+  height: 10px;
+  margin-top: 0.45rem;
   border-radius: 50%;
   background: var(--sem-dado);
 }
@@ -137,34 +146,43 @@ body {
   margin: 0.1rem 0 0;
   overflow: hidden;
   color: var(--texto-fraco);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.cartao-numeros {
+.situacao {
   flex: none;
-  text-align: right;
+  color: var(--texto-fraco);
+  font-size: 0.75rem;
 }
 
-.tempo {
+.fora-do-ar .situacao { color: var(--indisponivel); font-weight: 600; }
+
+.metricas {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+
+.metrica dt {
+  color: var(--texto-fraco);
+  font-size: 0.72rem;
+}
+
+.metrica dd {
   margin: 0;
-  font-size: 1.05rem;
+  font-size: 1.25rem;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-}
-
-.percentual {
-  margin: 0.1rem 0 0;
-  color: var(--texto-fraco);
-  font-size: 0.8rem;
-  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
 }
 
 /* A fita: 96 blocos dividindo a largura disponivel em partes iguais. */
 .fita {
   display: flex;
-  gap: 2px;
+  gap: 1px;
   height: 34px;
 }
 
@@ -221,8 +239,8 @@ body {
  * pergunta seguinte: o sistema esta de pe, e o que ele andou fazendo?
  */
 .eventos {
-  margin-top: 1.1rem;
-  padding-top: 0.9rem;
+  margin-top: 0.9rem;
+  padding-top: 0.75rem;
   border-top: 1px solid var(--borda);
 }
 
@@ -232,26 +250,8 @@ body {
   font-size: 0.8rem;
 }
 
-.eventos-cabecalho {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.25rem 1rem;
-  margin-bottom: 0.6rem;
-}
-
-.eventos-cabecalho h3 {
-  margin: 0;
-  font-size: 0.82rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--texto-fraco);
-}
-
 .eventos-total {
-  margin: 0;
+  margin: 0 0 0.25rem;
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
 }
@@ -277,7 +277,7 @@ body {
 .tipos li:last-child { border-bottom: none; }
 
 .tipo-nome {
-  flex: 1 1 11rem;
+  flex: 1 1 8rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.82rem;
 }
@@ -315,10 +315,8 @@ body {
 
 .ultimos li {
   display: grid;
-  /* Tipo com largura contida: deixar 1fr para ele empurrava o motivo para o
-     outro lado da tela, longe do "falha" a que se refere. */
-  grid-template-columns: 3.2rem minmax(0, 12rem) 4rem minmax(0, 1fr);
-  gap: 0.5rem;
+  grid-template-columns: 3rem minmax(0, 1fr) auto;
+  gap: 0 0.5rem;
   padding: 0.25rem 0;
   align-items: baseline;
 }
@@ -336,18 +334,12 @@ body {
   white-space: nowrap;
 }
 
-.evento-motivo { color: var(--texto-fraco); }
+.evento-motivo { grid-column: 2 / -1; color: var(--texto-fraco); }
+.evento-motivo:empty { display: none; }
 
 .evento-resultado { font-size: 0.72rem; }
 .evento-resultado.sucesso { color: var(--disponivel); }
 .evento-resultado.falha { color: var(--indisponivel); }
-
-@media (max-width: 34rem) {
-  .ultimos li {
-    grid-template-columns: 3.2rem minmax(0, 1fr) 4.2rem;
-  }
-  .evento-motivo { grid-column: 2 / -1; }
-}
 
 /* Tela de chave: so aparece quando a API responde 401 (instancia privada). */
 .chave {

@@ -28,6 +28,7 @@ const INATIVIDADE_MAXIMA_MS = 10 * 60 * 1000;
 const painel = document.getElementById('painel');
 const aviso = document.getElementById('aviso');
 const atualizacao = document.getElementById('atualizacao');
+const resumoGeral = document.getElementById('resumo-geral');
 const telaDeChave = document.getElementById('tela-de-chave');
 const formularioChave = document.getElementById('formulario-chave');
 const campoChave = document.getElementById('campo-chave');
@@ -85,22 +86,40 @@ async function carregar() {
 }
 
 function desenhar(sistemas, fitas, eventos) {
+  // O redesenho acontece a cada 30s: sem guardar quais listas estavam abertas,
+  // a que voce esta lendo fecharia sozinha.
+  const abertos = new Set(
+    [...painel.querySelectorAll('details[open]')].map((d) => d.dataset.sistema)
+  );
   painel.replaceChildren(
     ...sistemas.map((sistema, i) => cartao(sistema, fitas[i], eventos[i]))
   );
+  for (const lista of painel.querySelectorAll('details')) {
+    lista.open = abertos.has(lista.dataset.sistema);
+  }
+  resumoGeral.textContent = situacaoGeral(sistemas);
+}
+
+function situacaoGeral(sistemas) {
+  const noAr = sistemas.filter((s) => s.situacao === 'NO_AR').length;
+  return noAr + ' de ' + sistemas.length + ' sistemas no ar';
 }
 
 function cartao(sistema, fita, eventos) {
-  const artigo = elemento('article', 'cartao');
+  const artigo = elemento('article', 'cartao ' + classeDaSituacao(sistema.situacao));
 
   const topo = elemento('div', 'cartao-topo');
   topo.append(
     elemento('span', 'indicador ' + classeDaSituacao(sistema.situacao)),
     identidade(sistema),
-    numeros(sistema, fita)
+    elemento('span', 'situacao', textoDaSituacao(sistema.situacao))
   );
 
-  artigo.append(topo, desenharFita(fita), eixo(fita), secaoDeEventos(eventos));
+  const historico = elemento('div', 'historico');
+  historico.append(desenharFita(fita), eixo(fita));
+
+  artigo.append(topo, metricas(sistema, fita, eventos), historico,
+    secaoDeEventos(sistema, eventos));
   return artigo;
 }
 
@@ -115,16 +134,24 @@ function identidade(sistema) {
   return bloco;
 }
 
-function numeros(sistema, fita) {
-  const bloco = elemento('div', 'cartao-numeros');
+// Os tres numeros que se le de longe, sempre na mesma posicao em todo cartao.
+function metricas(sistema, fita, eventos) {
   const tempo = sistema.tempoRespostaMs === null || sistema.tempoRespostaMs === undefined
     ? '--'
     : sistema.tempoRespostaMs + ' ms';
-  bloco.append(
-    elemento('p', 'tempo', tempo),
-    elemento('p', 'percentual', resumo(fita))
+  const lista = elemento('dl', 'metricas');
+  lista.append(
+    metrica('Resposta', tempo),
+    metrica('No ar 24h', resumo(fita)),
+    metrica('Eventos hoje', String(eventos.hoje.total))
   );
-  return bloco;
+  return lista;
+}
+
+function metrica(rotulo, valor) {
+  const item = elemento('div', 'metrica');
+  item.append(elemento('dt', null, rotulo), elemento('dd', null, valor));
+  return item;
 }
 
 /*
@@ -133,9 +160,9 @@ function numeros(sistema, fita) {
  */
 function resumo(fita) {
   if (fita.percentual === null || fita.percentual === undefined) {
-    return 'sem medicao em 24h';
+    return '--';
   }
-  return numero(fita.percentual) + '% em 24h';
+  return numero(fita.percentual) + '%';
 }
 
 function desenharFita(fita) {
@@ -174,11 +201,9 @@ function eixo(fita) {
 /*
  * A metade que diferencia o portal: o que o sistema fez, nao so se respondeu.
  *
- * Sistema sem evento nenhum recebe uma linha discreta em vez de secao vazia --
- * a maioria dos sistemas monitorados nunca vai publicar evento, e nao faz
- * sentido reservar espaco para isso em todos os cartoes.
+ * Sistema sem evento nenhum recebe uma linha discreta em vez de secao vazia.
  */
-function secaoDeEventos(eventos) {
+function secaoDeEventos(sistema, eventos) {
   const secao = elemento('section', 'eventos');
   const hoje = eventos.hoje;
 
@@ -187,15 +212,12 @@ function secaoDeEventos(eventos) {
     return secao;
   }
 
-  const cabecalho = elemento('div', 'eventos-cabecalho');
-  cabecalho.append(
-    elemento('h3', null, 'Eventos de hoje'),
-    contagemGeral(hoje)
-  );
-  secao.append(cabecalho, listaDeTipos(hoje.tipos));
+  secao.append(contagemGeral(hoje), listaDeTipos(hoje.tipos));
 
   if (eventos.ultimos.length > 0) {
-    secao.append(ultimosEventos(eventos.ultimos));
+    const ultimos = ultimosEventos(eventos.ultimos);
+    ultimos.dataset.sistema = sistema.id;
+    secao.append(ultimos);
   }
   return secao;
 }
@@ -203,8 +225,6 @@ function secaoDeEventos(eventos) {
 function contagemGeral(hoje) {
   const linha = elemento('p', 'eventos-total');
   linha.append(
-    elemento('strong', null, String(hoje.total)),
-    elemento('span', null, ' eventos - '),
     elemento('strong', 'ok', String(hoje.sucessos)),
     elemento('span', null, ' sucesso, '),
     elemento('strong', hoje.falhas > 0 ? 'ruim' : null, String(hoje.falhas)),
@@ -274,6 +294,12 @@ function detalheDoEvento(evento) {
     partes.push(chave + ': ' + valor);
   }
   return partes.join('  ·  ');
+}
+
+function textoDaSituacao(situacao) {
+  if (situacao === 'NO_AR') return 'no ar';
+  if (situacao === 'FORA_DO_AR') return 'fora do ar';
+  return 'sem dado';
 }
 
 function classeDaSituacao(situacao) {
