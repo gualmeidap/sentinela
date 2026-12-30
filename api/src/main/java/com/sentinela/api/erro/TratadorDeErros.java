@@ -40,6 +40,7 @@ public class TratadorDeErros {
 
     @ExceptionHandler(ChaveInvalida.class)
     public ProblemDetail chaveInvalida(ChaveInvalida excecao) {
+        log.warn("publicacao recusada: codigo=chave_invalida");
         ProblemDetail problema = ProblemDetail.forStatus(HttpStatus.UNAUTHORIZED);
         problema.setTitle("Chave invalida");
         problema.setDetail("Informe uma chave de aplicacao valida no cabecalho X-Chave-Aplicacao.");
@@ -49,6 +50,7 @@ public class TratadorDeErros {
 
     @ExceptionHandler(LeituraNaoAutorizada.class)
     public ProblemDetail leituraNaoAutorizada(LeituraNaoAutorizada excecao) {
+        log.warn("leitura recusada: codigo=chave_de_leitura_invalida");
         ProblemDetail problema = ProblemDetail.forStatus(HttpStatus.UNAUTHORIZED);
         problema.setTitle("Leitura nao autorizada");
         problema.setDetail("Informe a chave de leitura no cabecalho X-Chave-Leitura.");
@@ -58,6 +60,8 @@ public class TratadorDeErros {
 
     @ExceptionHandler(PublicacaoNaoAutorizada.class)
     public ProblemDetail publicacaoNaoAutorizada(PublicacaoNaoAutorizada excecao) {
+        log.warn("publicacao recusada: codigo=publicacao_nao_autorizada sistemaDaChave={}",
+                excecao.sistemaDaChave());
         ProblemDetail problema = ProblemDetail.forStatus(HttpStatus.FORBIDDEN);
         problema.setTitle("Publicacao nao autorizada");
         problema.setDetail("A chave apresentada publica apenas para o proprio sistema.");

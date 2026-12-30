@@ -1,0 +1,334 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Sentinela - disjuntor das funcoes publicas. Se a API ou a pagina receberem
+  chamadas demais, uma Lambda pequena as desliga sozinha e um e-mail avisa. Existe
+  para que um link aberto na internet nunca vire conta na AWS.
+
+# O PROBLEMA
+#
+# O link da demonstracao e publico e sem login, e a AWS nao para de atender
+# quando o plano gratuito acaba: ela comeca a cobrar. O plano tem 1 milhao de
+# chamadas de Lambda por mes. Nao existe, na AWS, "pare quando chegar no limite";
+# o que existe sao alarmes (avisam) e a possibilidade de um programa reagir a
+# eles. Esta pilha liga os dois.
+#
+# COMO FUNCIONA
+#
+#   CloudWatch (conta as chamadas) -> alarme dispara -> topico SNS
+#       -> e-mail para voce
+#       -> Lambda "disjuntor": poe a concorrencia reservada das funcoes em 0
+#
+# Concorrencia reservada 0 e o botao de desligar da Lambda: toda chamada nova
+# recebe erro 429 na hora e NAO e cobrada (chamada recusada nao executa). Os dados
+# no DynamoDB nao sao tocados; so o acesso pelo link para. Para religar, ver
+# infra/README.md ("Religar a demonstracao").
+#
+# Dois alarmes por funcao, porque ha dois jeitos de estourar:
+#   - rajada:     muita coisa em 5 minutos (alguem martelando o link)
+#   - sustentado: pouco acima do normal durante uma hora, hora apos hora (abas
+#                 esquecidas abertas). 1.500 por hora e 1 milhao por mes dividido
+#                 por 720 horas.
+#
+# ESCOPO. So as funcoes que tem endereco publico sem login: a API e a pagina. O
+# coletor nao e alcancavel de fora (so o agendamento o chama). Na instancia
+# privada isto NAO deve ser ligado sem pensar: la a API recebe eventos de
+# sistemas reais, e desliga-la faria esses eventos serem perdidos.
+#
+# CUSTO. CloudWatch: os 10 primeiros alarmes sao gratis (aqui sao 5). SNS: as
+# primeiras 1.000 notificacoes por e-mail por mes sao gratis. A Lambda do
+# disjuntor so roda quando um alarme dispara.
+
+Parameters:
+  Ambiente:
+    Type: String
+    Default: publico
+    AllowedValues: [publico, privado]
+
+  EmailDeAviso:
+    Type: String
+    AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+    Description: >
+      Para onde vai o aviso quando o disjuntor desarma. Sem valor padrao, de
+      proposito: o e-mail nao fica em arquivo versionado. A AWS manda uma
+      mensagem pedindo para confirmar; sem confirmar, o aviso nao chega (o
+      disjuntor desarma do mesmo jeito).
+
+  LimiteDaApiPorCincoMinutos:
+    Type: Number
+    Default: 600
+    Description: >
+      Chamadas a API em 5 minutos. Uma aba aberta e olhando faz ~70 nesse
+      tempo, entao 600 ainda cabe umas 8 pessoas vendo ao mesmo tempo.
+
+  LimiteDaApiPorHora:
+    Type: Number
+    Default: 1500
+
+  LimiteDaPaginaPorCincoMinutos:
+    Type: Number
+    Default: 300
+    Description: Cada visita baixa 3 arquivos, entao sao ~100 visitas em 5 minutos.
+
+  LimiteDaPaginaPorHora:
+    Type: Number
+    Default: 600
+
+  DiasDeRetencaoDeLog:
+    Type: Number
+    Default: 7
+    AllowedValues: [1, 3, 5, 7, 14, 30]
+
+Resources:
+  GrupoDeLog:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/sentinela-${Ambiente}-disjuntor"
+      RetentionInDays: !Ref DiasDeRetencaoDeLog
+
+  PapelDoDisjuntor:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "sentinela-${Ambiente}-disjuntor"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: escrever-log
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt GrupoDeLog.Arn
+        # So esta acao, so nestas duas funcoes. Nao le, nao apaga, nao mexe em
+        # codigo, nao alcanca o coletor nem nada da instancia privada.
+        - PolicyName: desligar-as-funcoes-publicas
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:PutFunctionConcurrency
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:sentinela-${Ambiente}-api"
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:sentinela-${Ambiente}-pagina"
+        # Avisar por e-mail que desligou. O ARN e montado pelo NOME do topico, e nao
+        # com !Ref: o topico depende da funcao (e a assina), a funcao depende deste
+        # papel, e um !Ref de volta fecharia um ciclo que o CloudFormation recusa.
+        - PolicyName: avisar-que-desligou
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:sentinela-${Ambiente}-disjuntor"
+      Tags:
+        - Key: projeto
+          Value: sentinela
+
+  FuncaoDoDisjuntor:
+    Type: AWS::Lambda::Function
+    DependsOn: GrupoDeLog
+    Properties:
+      FunctionName: !Sub "sentinela-${Ambiente}-disjuntor"
+      Description: Desliga a API e a pagina publicas quando um alarme de volume dispara.
+      Runtime: python3.12
+      Architectures:
+        - arm64
+      Handler: index.handler
+      Role: !GetAtt PapelDoDisjuntor.Arn
+      MemorySize: 128
+      Timeout: 30
+      Environment:
+        Variables:
+          FUNCOES: !Sub "sentinela-${Ambiente}-api,sentinela-${Ambiente}-pagina"
+          # So estes alarmes desligam. Os outros (o de falha do proprio disjuntor) so
+          # avisam por e-mail; sem esta lista, um alarme qualquer ligado ao topico
+          # desligaria a demonstracao.
+          ALARMES: !Sub "sentinela-${Ambiente}-api-rajada,sentinela-${Ambiente}-api-sustentado,sentinela-${Ambiente}-pagina-rajada,sentinela-${Ambiente}-pagina-sustentado"
+          TOPICO: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:sentinela-${Ambiente}-disjuntor"
+      Code:
+        # Codigo dentro do template: sao poucas linhas, e assim a pilha sobe com
+        # um comando so, sem jar nem zip no bucket. infra/test_disjuntor.py
+        # extrai este bloco e o testa de verdade.
+        ZipFile: |
+          import json
+          import os
+
+          import boto3
+
+          lambda_ = boto3.client("lambda")
+          sns = boto3.client("sns")
+
+
+          def handler(evento, contexto):
+              funcoes = [f for f in os.environ["FUNCOES"].split(",") if f]
+              alarmes_de_volume = set(os.environ["ALARMES"].split(","))
+              for registro in evento.get("Records", []):
+                  try:
+                      alarme = json.loads(registro["Sns"]["Message"])
+                  except (KeyError, ValueError):
+                      continue
+                  # So o disparo de um alarme de volume desliga. A volta ao normal, o
+                  # alarme de falha do proprio disjuntor e os avisos que ele mesmo
+                  # publica neste topico passam por aqui sem fazer nada.
+                  if (not isinstance(alarme, dict)
+                          or alarme.get("NewStateValue") != "ALARM"
+                          or alarme.get("AlarmName") not in alarmes_de_volume):
+                      continue
+                  for funcao in funcoes:
+                      lambda_.put_function_concurrency(
+                          FunctionName=funcao, ReservedConcurrentExecutions=0)
+                  print(json.dumps({"disjuntor": "desarmado",
+                                    "alarme": alarme["AlarmName"],
+                                    "funcoes": funcoes}))
+                  avisar(alarme["AlarmName"], funcoes)
+
+
+          def avisar(alarme, funcoes):
+              # Depois de desligar, e nunca antes: se o aviso falhar, o corte ja valeu.
+              religar = "\n".join(
+                  "aws lambda delete-function-concurrency --function-name " + f for f in funcoes)
+              try:
+                  sns.publish(
+                      TopicArn=os.environ["TOPICO"],
+                      Subject="Sentinela: demonstracao DESLIGADA pelo disjuntor",
+                      Message=("O alarme " + alarme + " disparou e a API e a pagina publicas foram "
+                               "desligadas para nao gerar custo. O link responde 'Rate Exceeded' "
+                               "ate ser religado. Nada foi apagado.\n\nPara religar, depois de "
+                               "descobrir o que causou o volume:\n" + religar))
+              except Exception as erro:  # noqa: BLE001 - o corte ja aconteceu
+                  print(json.dumps({"aviso_falhou": type(erro).__name__}))
+      Tags:
+        - Key: projeto
+          Value: sentinela
+
+  TopicoDoDisjuntor:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "sentinela-${Ambiente}-disjuntor"
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref EmailDeAviso
+        - Protocol: lambda
+          Endpoint: !GetAtt FuncaoDoDisjuntor.Arn
+      Tags:
+        - Key: projeto
+          Value: sentinela
+
+  PermissaoDoTopico:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !GetAtt FuncaoDoDisjuntor.Arn
+      Action: lambda:InvokeFunction
+      Principal: sns.amazonaws.com
+      SourceArn: !Ref TopicoDoDisjuntor
+
+  AlarmeApiRajada:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "sentinela-${Ambiente}-api-rajada"
+      AlarmDescription: A API recebeu chamadas demais em 5 minutos. Desliga a API e a pagina.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub "sentinela-${Ambiente}-api"
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref LimiteDaApiPorCincoMinutos
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref TopicoDoDisjuntor
+
+  AlarmeApiSustentado:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "sentinela-${Ambiente}-api-sustentado"
+      AlarmDescription: A API passou do volume por hora que cabe no plano gratuito. Desliga a API e a pagina.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub "sentinela-${Ambiente}-api"
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: !Ref LimiteDaApiPorHora
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref TopicoDoDisjuntor
+
+  AlarmePaginaRajada:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "sentinela-${Ambiente}-pagina-rajada"
+      AlarmDescription: A pagina recebeu chamadas demais em 5 minutos. Desliga a API e a pagina.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub "sentinela-${Ambiente}-pagina"
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref LimiteDaPaginaPorCincoMinutos
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref TopicoDoDisjuntor
+
+  AlarmePaginaSustentado:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "sentinela-${Ambiente}-pagina-sustentado"
+      AlarmDescription: A pagina passou do volume por hora que cabe no plano gratuito. Desliga a API e a pagina.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub "sentinela-${Ambiente}-pagina"
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: !Ref LimiteDaPaginaPorHora
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref TopicoDoDisjuntor
+
+  # Se o proprio disjuntor falhar (permissao, erro de codigo), ninguem seria
+  # avisado de que a protecao nao funcionou. Este alarme so manda e-mail: o nome
+  # dele nao esta em ALARMES, entao nao desliga nada.
+  AlarmeDeFalhaDoDisjuntor:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "sentinela-${Ambiente}-disjuntor-falhou"
+      AlarmDescription: O disjuntor deu erro ao tentar desligar a API e a pagina. Avise e investigue.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub "sentinela-${Ambiente}-disjuntor"
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref TopicoDoDisjuntor
+
+Outputs:
+  TopicoDoDisjuntor:
+    Description: Topico que recebe os alarmes.
+    Value: !Ref TopicoDoDisjuntor

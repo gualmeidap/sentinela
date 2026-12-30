@@ -18,16 +18,21 @@ localhost: sem isso, uma pagina qualquer aberta no navegador poderia fazer o
 navegador chamar este endereco e usar a chave sem que voce soubesse.
 
 Uso (PowerShell):
-    $env:SENTINELA_URL_PRIVADA = "https://<endereco-da-api-privada>"
-    $env:SENTINELA_CHAVE_LEITURA = "<a chave de leitura>"
     python infra/ver_painel_privado.py
+
+O endereco da API privada e perguntado a AWS (o mesmo AWS CLI que voce ja usa),
+e a chave de leitura e pedida no terminal, sem aparecer na tela. Se preferir
+fixar algum dos dois, as variaveis SENTINELA_URL_PRIVADA e SENTINELA_CHAVE_LEITURA
+tem prioridade.
 """
 import functools
+import getpass
 import http.server
 import os
 import pathlib
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import urllib.error
@@ -54,22 +59,43 @@ CAMINHO_PERMITIDO = re.compile(
 )
 
 
-def endereco_da_api():
-    endereco = os.environ.get("SENTINELA_URL_PRIVADA", "").strip()
+PILHA_DA_API = "sentinela-privado-api"
+
+
+def descobrir_endereco():
+    """Pergunta a AWS o endereco da API privada, para ele nao precisar ser digitado.
+
+    O valor nunca e impresso: ele so segue para o proxy local."""
+    consulta = "Stacks[0].Outputs[?OutputKey=='UrlPublica'].OutputValue"
+    try:
+        resultado = subprocess.run(
+            ["aws", "cloudformation", "describe-stacks", "--stack-name", PILHA_DA_API,
+             "--query", consulta, "--output", "text"],
+            capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return resultado.stdout.strip() if resultado.returncode == 0 else ""
+
+
+def endereco_da_api(descobrir=descobrir_endereco):
+    endereco = os.environ.get("SENTINELA_URL_PRIVADA", "").strip() or descobrir()
     if not endereco:
-        sys.exit("defina SENTINELA_URL_PRIVADA com o endereco da API privada")
+        sys.exit("nao achei o endereco da API privada: configure o AWS CLI ou defina SENTINELA_URL_PRIVADA")
     if not ENDERECO_VALIDO.match(endereco):
-        sys.exit("SENTINELA_URL_PRIVADA deve ser https://dominio, sem caminho nem aspas")
+        sys.exit("o endereco da API privada deve ser https://dominio, sem caminho nem aspas")
     return endereco.rstrip("/")
 
 
-def chave_de_leitura():
+def chave_de_leitura(perguntar=getpass.getpass):
+    # Variavel de ambiente primeiro; senao pede no terminal, sem eco na tela.
     chave = os.environ.get("SENTINELA_CHAVE_LEITURA", "").strip()
     if not chave:
-        sys.exit("defina SENTINELA_CHAVE_LEITURA com a chave de leitura da API privada")
+        chave = perguntar("Chave de leitura (nao aparece na tela): ").strip()
+    if not chave:
+        sys.exit("sem chave de leitura")
     # A mensagem nao repete o valor: so diz que o formato nao serve.
     if not CHAVE_VALIDA.match(chave):
-        sys.exit("SENTINELA_CHAVE_LEITURA com formato invalido")
+        sys.exit("chave de leitura com formato invalido")
     return chave
 
 

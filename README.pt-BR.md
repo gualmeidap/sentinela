@@ -609,5 +609,11 @@ qualquer recurso — inclusive um "zero-spend budget", que avisa no primeiro
 centavo. Sem NAT Gateway, que cobra por hora só de existir; sem EC2 nem S3,
 que só são gratuitos nos 12 meses da conta, não do uso. Preferência sempre
 pelo que estiver no Always Free — foi o critério que decidiu o DynamoDB, e
-depois a Lambda para as três peças de código, página incluída. Contas
-detalhadas em [`infra/README.md`](infra/README.md).
+depois a Lambda para as três peças de código, página incluída.
+
+O link da demonstração é público e sem login, e a AWS cobra, em vez de parar,
+quando o plano gratuito acaba. Por isso há duas travas: a página deixa de se
+atualizar sozinha quando a aba está em segundo plano ou parada por 10 minutos
+(uma aba esquecida aberta gastaria sozinha metade da cota do mês), e um
+**disjuntor** desliga a API e a página se o volume de chamadas disparar, com
+aviso por e-mail. Contas e detalhes em [`infra/README.md`](infra/README.md).

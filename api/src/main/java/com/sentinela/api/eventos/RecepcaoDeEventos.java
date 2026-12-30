@@ -65,7 +65,7 @@ public class RecepcaoDeEventos {
             throw new EventoRecusado("sistema_ausente", "O campo sistema e obrigatorio.");
         }
         if (!aplicacao.id().equals(recebido.sistema())) {
-            throw new PublicacaoNaoAutorizada();
+            throw new PublicacaoNaoAutorizada(aplicacao.id());
         }
 
         String tipo = exigirTipo(aplicacao, recebido.tipo());

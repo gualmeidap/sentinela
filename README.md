@@ -589,4 +589,10 @@ resource — including a "zero-spend budget", which warns at the first cent. No 
 which bills by the hour just for existing; no EC2 or S3, which are only free in the
 account's 12 months, not by use. A preference always for what is in Always Free — that was
 the criterion that decided DynamoDB, and later Lambda for all three pieces of code, the
-page included. Detailed calculations in [`infra/README.md`](infra/README.md).
+page included.
+
+The demo link is public and has no login, and AWS charges, rather than stops, when the free
+tier runs out. So there are two brakes: the page stops refreshing when the tab is in the
+background or idle for 10 minutes (a single forgotten tab would spend half the month's quota
+by itself), and a **circuit breaker** turns off the API and the page if the call volume
+spikes, with an email warning. Calculations and details in [`infra/README.md`](infra/README.md).

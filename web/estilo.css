@@ -348,3 +348,58 @@ body {
   }
   .evento-motivo { grid-column: 2 / -1; }
 }
+
+/* Tela de chave: so aparece quando a API responde 401 (instancia privada). */
+.chave {
+  max-width: 26rem;
+  margin: 1.5rem auto;
+  padding: 1rem 1.25rem;
+  background: var(--superficie);
+  border: 1px solid var(--borda);
+  border-radius: 8px;
+}
+
+.chave h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1rem;
+}
+
+.chave label {
+  display: block;
+  margin-bottom: 0.4rem;
+  color: var(--texto-fraco);
+  font-size: 0.875rem;
+}
+
+.chave-linha {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.chave input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.5rem 0.6rem;
+  font: inherit;
+  color: var(--texto);
+  background: var(--fundo);
+  border: 1px solid var(--borda);
+  border-radius: 6px;
+}
+
+.chave button {
+  padding: 0.5rem 0.9rem;
+  font: inherit;
+  color: var(--superficie);
+  background: var(--texto);
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.chave-erro {
+  min-height: 1.2em;
+  margin: 0.5rem 0 0;
+  color: var(--indisponivel);
+  font-size: 0.875rem;
+}
