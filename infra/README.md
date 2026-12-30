@@ -370,3 +370,20 @@ Depois de remover, confirme que não sobrou nada cobrando:
 ```bash
 aws cloudformation list-stacks --stack-status-filter CREATE_COMPLETE UPDATE_COMPLETE
 ```
+
+## Eventos de exemplo (só na instância pública)
+
+```bash
+python infra/publicar.py demo
+```
+
+Cria a pilha `sentinela-publico-publicador-demo`: uma Lambda em Python que, a
+cada 30 minutos, envia de 1 a 3 eventos inventados pelo `POST /eventos`. O
+comando também troca a chave da aplicação de exemplo por uma aleatória, porque
+o padrão do `application.yml` é público. Rodar de novo troca a chave outra vez.
+
+Para remover:
+
+```bash
+aws cloudformation delete-stack --stack-name sentinela-publico-publicador-demo
+```

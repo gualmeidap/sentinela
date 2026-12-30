@@ -1,0 +1,93 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Sentinela - publica eventos de exemplo na instancia PUBLICA, a cada 30
+  minutos, pelo mesmo POST /eventos que um sistema real usaria. So existe na
+  demonstracao: nao ha parametro de ambiente, de proposito.
+
+# Custo: ~1.440 invocacoes por mes, mais ate 4.320 na API. Dentro do Always Free.
+
+Parameters:
+  UrlDaApi:
+    Type: String
+    Description: Endereco da API publica.
+
+  ChaveDaDemonstracao:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+    Description: A mesma chave configurada na pilha da API.
+
+Resources:
+  Papel:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: sentinela-publico-publicador-demo
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        # So log. Os eventos entram pela API, e nao direto no banco.
+        - PolicyName: escrever-log
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt GrupoDeLog.Arn
+
+  GrupoDeLog:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    Properties:
+      LogGroupName: /aws/lambda/sentinela-publico-publicador-demo
+      RetentionInDays: 7
+
+  Funcao:
+    Type: AWS::Lambda::Function
+    DependsOn: GrupoDeLog
+    Properties:
+      FunctionName: sentinela-publico-publicador-demo
+      Description: Publica eventos de exemplo na demonstracao do Sentinela.
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: publicador_demo.manipular
+      Role: !GetAtt Papel.Arn
+      MemorySize: 128
+      # Cobre o pior caso: a API fria na primeira chamada.
+      Timeout: 90
+      Code: ./demo
+      Environment:
+        Variables:
+          URL_DA_API: !Ref UrlDaApi
+          CHAVE_DA_DEMO: !Ref ChaveDaDemonstracao
+
+  # Sem nova tentativa: repetir uma rodada que falhou duplicaria evento.
+  SemRepeticao:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref Funcao
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 0
+
+  Agendamento:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: sentinela-publico-publicador-demo
+      ScheduleExpression: rate(30 minutes)
+      Targets:
+        - Id: publicador
+          Arn: !GetAtt Funcao.Arn
+
+  PermissaoDoAgendamento:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Funcao
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt Agendamento.Arn

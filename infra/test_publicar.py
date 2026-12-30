@@ -115,6 +115,20 @@ class DisjuntorTest(unittest.TestCase):
         self.assertIn("EmailDeAviso=alguem@exemplo.com", deploy)
 
 
+class DemoTest(unittest.TestCase):
+    def test_a_api_e_o_publicador_recebem_a_mesma_chave_e_ela_nao_e_mostrada(self):
+        executar = ExecutorFalso()
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            publicar.publicar_demo(executar, sortear=lambda: "chave-sorteada-de-teste")
+        api, demo = executar.com("aws", "cloudformation", "deploy")
+        for comando in (api, demo):
+            self.assertIn("ChaveDaDemonstracao=chave-sorteada-de-teste", comando)
+        self.assertIn(publicar.PILHA_API, api)
+        self.assertIn(publicar.PILHA_DEMO, demo)
+        self.assertNotIn("chave-sorteada-de-teste", saida.getvalue())
+
+
 class ImplantarTest(unittest.TestCase):
     COMANDO = ["aws", "cloudformation", "deploy", "--stack-name", "pilha-x"]
 

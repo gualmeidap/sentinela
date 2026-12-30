@@ -596,3 +596,6 @@ tier runs out. So there are two brakes: the page stops refreshing when the tab i
 background or idle for 10 minutes (a single forgotten tab would spend half the month's quota
 by itself), and a **circuit breaker** turns off the API and the page if the call volume
 spikes, with an email warning. Calculations and details in [`infra/README.md`](infra/README.md).
+
+The events on the demo are made up: a small scheduled Lambda posts them every 30 minutes
+through the same `POST /eventos` a real system would use, with its own random key.

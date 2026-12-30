@@ -617,3 +617,7 @@ atualizar sozinha quando a aba está em segundo plano ou parada por 10 minutos
 (uma aba esquecida aberta gastaria sozinha metade da cota do mês), e um
 **disjuntor** desliga a API e a página se o volume de chamadas disparar, com
 aviso por e-mail. Contas e detalhes em [`infra/README.md`](infra/README.md).
+
+Os eventos da demonstração são inventados: uma Lambda pequena, agendada, envia
+a cada 30 minutos pelo mesmo `POST /eventos` que um sistema real usaria, com
+chave própria e aleatória.

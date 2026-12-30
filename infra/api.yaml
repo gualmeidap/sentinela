@@ -94,7 +94,18 @@ Parameters:
       redigitar as chaves dos publicadores. O application-{perfil}.yml local
       decide se a chave e obrigatoria (a subida falha sem ela).
 
+  ChaveDaDemonstracao:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: >
+      Chave de publicacao da aplicacao de exemplo (portal-servicos). Em branco,
+      vale o padrao do application.yml, que esta no repositorio publico e por
+      isso qualquer pessoa conhece: a instancia publica define uma com
+      "python infra/publicar.py demo".
+
 Conditions:
+  TemChaveDaDemonstracao: !Not [!Equals [!Ref ChaveDaDemonstracao, ""]]
   TemPerfilAdicional: !Not [!Equals [!Ref PerfilAdicional, ""]]
 
 Resources:
@@ -223,6 +234,10 @@ Resources:
           # E o run.sh (nao este template) quem desempacota isto.
           SENTINELA_CHAVES_EXTRAS: !Ref ChavesDeAplicacoesExtras
           SENTINELA_CHAVE_LEITURA: !Ref ChaveDeLeitura
+          SENTINELA_CHAVE_PORTAL_SERVICOS: !If
+            - TemChaveDaDemonstracao
+            - !Ref ChaveDaDemonstracao
+            - !Ref AWS::NoValue
           # SENTINELA_DYNAMO_CRIAR_TABELAS fica de fora: as tabelas ja existem,
           # criadas pela pilha de tabelas. A API nao tem permissao de
           # CreateTable no papel acima -- de proposito.
